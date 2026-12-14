@@ -1,6 +1,7 @@
 package dev.phoneagent.lab
 
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Binder
@@ -143,7 +144,10 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text("Phone Agent Lab", style = MaterialTheme.typography.headlineMedium)
-                        Text("Offline SIM audio proof-of-concept", style = MaterialTheme.typography.bodyLarge)
+                        Text("SIM audio proof-of-concept + ChatGPT bridge test", style = MaterialTheme.typography.bodyLarge)
+                        Button(onClick = { startActivity(Intent(this@MainActivity, BridgeActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("ChatGPT Bridge / pairing test")
+                        }
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Shizuku", style = MaterialTheme.typography.titleLarge)

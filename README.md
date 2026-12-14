@@ -142,3 +142,8 @@ UserService's attribution).
 - [AudioTrack.Builder](https://developer.android.com/reference/android/media/AudioTrack.Builder)
 - [AGP 8.9 compatibility](https://developer.android.com/build/releases/agp-8-9-0-release-notes)
 - [Independent call redirection/Shizuku technical report (other test devices)](https://blog.sparktour.me/en/posts/2026/10/10/android-shizuku-cellular-sip-gateway/)
+
+
+## 0.2.0 — ChatGPT bridge connectivity test
+
+This version preserves the manual SIM audio probes and adds a separate **ChatGPT Bridge / pairing test** screen. No API costs, automatic dialing, or audio capture occur in bridge mode. Pair using the private Site link opened from the app, approve the pairing in your browser, copy the encrypted pairing envelope (not a raw credential), and paste it into the app. Start the 20-minute foreground receiver, lock the phone and ask the ChatGPT Phone Agent Bridge plugin to send a test ping. The result includes whether Android reported the screen locked. The receiver uses HTTPS, a revocable device credential, encrypted Android Keystore storage and a visible Stop notification. Re-pairing revokes prior device credentials. If Doze delays the request, repeat after configuring unrestricted battery for this personal test. No background reliability has been confirmed until tested on the actual phone.
