@@ -21,6 +21,7 @@ import android.telecom.PhoneAccount
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import androidx.annotation.Keep
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
@@ -52,11 +53,18 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
         object : ContextWrapper(requireNotNull(appContext).createPackageContext(SHELL, 0)) {
             override fun getPackageName() = SHELL
             override fun getOpPackageName() = SHELL
+            override fun getApplicationContext(): Context = this
+            override fun getAttributionTag(): String? = null
             override fun getAttributionSource(): AttributionSource =
                 AttributionSource.Builder(Process.myUid()).setPackageName(SHELL).build()
         }
     }
-    private val telecom by lazy { requireNotNull(context.getSystemService(TelecomManager::class.java)) }
+    // Match the explicitly attributed TelecomManager proven in CallProbeService revision 2.
+    // ContextWrapper.getSystemService delegates to ContextImpl and the manager may
+    // retain dev.phoneagent.lab, which does not belong to shell UID 2000.
+    private val telecom by lazy {
+        TelecomManager::class.java.getConstructor(Context::class.java).newInstance(context)
+    }
     private val audio by lazy { requireNotNull(context.getSystemService(AudioManager::class.java)) }
 
     private val stateLock = Any()
@@ -81,35 +89,59 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
         val identity = Binder.clearCallingIdentity()
         try { return block() } finally { Binder.restoreCallingIdentity(identity) }
     }
+    private class PreflightFailure(val step: String, cause: Throwable) : RuntimeException(cause)
+
+    private inline fun <T> checkStep(step: String, block: () -> T): T =
+        try { block() } catch (e: Exception) {
+            throw PreflightFailure(step, if (e is InvocationTargetException) e.targetException ?: e else e)
+        }
+
+    // Preflight has no recipient/number; the message is shown locally for diagnosis.
+    private fun preflightError(e: Throwable): String {
+        val step = (e as? PreflightFailure)?.step ?: "unknown"
+        val cause = if (e is PreflightFailure) e.cause ?: e else e
+        val reason = cause.message.orEmpty().replace(Regex("[\\r\\n\\t]"), " ").take(150)
+        return "preflight_${step}_${cause.javaClass.simpleName}" +
+            if (reason.isBlank()) "" else ": $reason"
+    }
+
     private fun preflightInternal(): String {
         if (Process.myUid() != UID) return "adb_shell_required"
-        if (current != null || telecom.isInCall || audio.mode == AudioManager.MODE_IN_CALL) return "busy"
+        if (current != null) return "busy"
         for (permission in PERMISSIONS) {
-            if (context.checkPermission(permission, Process.myPid(), UID) != PackageManager.PERMISSION_GRANTED)
+            if (checkStep("permission_${permission.substringAfterLast('.')}") {
+                    context.checkPermission(permission, Process.myPid(), UID)
+                } != PackageManager.PERMISSION_GRANTED)
                 return "missing_${permission.substringAfterLast('.')}"
         }
-        val account = telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) ?: return "select_default_SIM"
-        if (telecom.getPhoneAccount(account)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) != true)
+        val manager = checkStep("telecom_init") { telecom }
+        if (checkStep("isInCall") { manager.isInCall } ||
+            checkStep("audio_mode") { audio.mode } == AudioManager.MODE_IN_CALL) return "busy"
+        val account = checkStep("default_SIM") { manager.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) }
+            ?: return "select_default_SIM"
+        if (checkStep("phone_account") { manager.getPhoneAccount(account)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) } != true)
             return "default_account_not_SIM"
         // Require recognizable live-call section before placing anything.
-        val calls = liveCalls() ?: return "telecom_state_unavailable"
+        val calls = checkStep("live_calls") { liveCalls() } ?: return "telecom_state_unavailable"
         if (calls.isNotEmpty()) return "busy"
         return "ready"
     }
     override fun preflight(): String = authorized {
-        runCatching { preflightInternal() }.getOrElse { "preflight_${it.javaClass.simpleName}" }
+        runCatching { preflightInternal() }.getOrElse(::preflightError)
     }
 
     override fun dial(number: String, seconds: Int, owner: IBinder): String = authorized {
         synchronized(stateLock) {
             if (!CallPolicy.allowed(number)) return@synchronized "number_not_allowed"
             if (seconds !in 10..CallPolicy.MAX_SECONDS) return@synchronized "invalid_deadline"
-            val pre = runCatching { preflightInternal() }.getOrElse { "preflight_${it.javaClass.simpleName}" }
+            val pre = runCatching { preflightInternal() }.getOrElse(::preflightError)
             if (pre != "ready") return@synchronized pre
             // Last local check against platform emergency-number classification; never dial such a number.
             val telephony = requireNotNull(context.getSystemService(TelephonyManager::class.java))
             if (runCatching { telephony.isEmergencyNumber(number) }.getOrDefault(true)) return@synchronized "emergency_or_unverified"
-            val account = telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) ?: return@synchronized "select_default_SIM"
+            val account = try { telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) } catch (e: Exception) {
+                return@synchronized "default_SIM_${e.javaClass.simpleName}"
+            } ?: return@synchronized "select_default_SIM"
             val now = SystemClock.elapsedRealtime()
             val session = Session(owner, now, now + seconds * 1000L)
             try { owner.linkToDeath(session.death, 0) } catch (_: Exception) { return@synchronized "owner_unavailable" }

@@ -1,6 +1,8 @@
 package dev.phoneagent.lab
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,31 +11,70 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Modifier
-import rikka.shizuku.Shizuku
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import rikka.shizuku.Shizuku
+
+private val AgentLight = lightColorScheme(
+    primary = Color(0xFF086B58), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD8F1E9), onPrimaryContainer = Color(0xFF084C40),
+    background = Color(0xFFF5F7F6), onBackground = Color(0xFF18221F),
+    surface = Color.White, onSurface = Color(0xFF17221F),
+    surfaceVariant = Color(0xFFE8EFEB), onSurfaceVariant = Color(0xFF465650),
+    outline = Color(0xFF84978F), outlineVariant = Color(0xFFD6E0DB),
+    error = Color(0xFFA73436)
+)
+private val AgentDark = darkColorScheme(
+    primary = Color(0xFF88D8BE), onPrimary = Color(0xFF06382C),
+    primaryContainer = Color(0xFF174D40), onPrimaryContainer = Color(0xFFCBF5E7),
+    background = Color(0xFF101815), onBackground = Color(0xFFE3EEE9),
+    surface = Color(0xFF1A2521), onSurface = Color(0xFFE3EEE9),
+    surfaceVariant = Color(0xFF273831), onSurfaceVariant = Color(0xFFB6CAC1),
+    outline = Color(0xFF84998D), outlineVariant = Color(0xFF364B41),
+    error = Color(0xFFFFB4AC)
+)
 
 class BridgeActivity : ComponentActivity() {
     private lateinit var storage: BridgeStorage
@@ -42,110 +83,357 @@ class BridgeActivity : ComponentActivity() {
     private var message by mutableStateOf("")
     private var key by mutableStateOf("")
     private var hasApiKey by mutableStateOf(false)
-    private var armCall by mutableStateOf(false)
+    private var shizukuAvailable by mutableStateOf(false)
+    private var settingsOpen by mutableStateOf(false)
+    private var pairingOpen by mutableStateOf(false)
+    private var keyOpen by mutableStateOf(false)
+    private var confirmArm by mutableStateOf(false)
+    private var pendingArm = false
+
     private val shizukuPermission = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == 95) runOnUiThread {
-            message = if (result == PackageManager.PERMISSION_GRANTED) "Shizuku permission granted." else "Shizuku permission denied."
+            shizukuAvailable = shizukuReady()
+            message = if (result == PackageManager.PERMISSION_GRANTED) "Доступ Shizuku надано." else "Доступ Shizuku не надано."
         }
     }
+    private val shizukuReceived = Shizuku.OnBinderReceivedListener {
+        runOnUiThread { shizukuAvailable = shizukuReady() }
+    }
+    private val shizukuDead = Shizuku.OnBinderDeadListener {
+        runOnUiThread { shizukuAvailable = false }
+    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startReceiver(pendingArm)
+        else { pendingArm = false; message = "Дозволь сповіщення для керування фоновим приймачем." }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        storage = BridgeStorage(this)
+        refreshSetup()
+        settingsOpen = !setupComplete()
+        pairingOpen = !paired
+        keyOpen = !hasApiKey
+        Shizuku.addRequestPermissionResultListener(shizukuPermission)
+        Shizuku.addBinderReceivedListenerSticky(shizukuReceived)
+        Shizuku.addBinderDeadListener(shizukuDead)
+        setContent {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) AgentDark else AgentLight) {
+                Screen()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::storage.isInitialized) refreshSetup()
+    }
+
+    private fun refreshSetup() {
+        paired = runCatching { storage.credentials() != null }.getOrDefault(false)
+        hasApiKey = runCatching { storage.apiKey() != null }.getOrDefault(false)
+        shizukuAvailable = shizukuReady()
+    }
+
+    private fun setupComplete() = paired && hasApiKey && shizukuAvailable
+
+    @Composable
+    private fun Screen() {
+        val running = BridgeRuntime.running.value
+        val runtime = BridgeRuntime.message.value
+        val readyToCall = setupComplete()
+        val colors = MaterialTheme.colorScheme
+        Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
+            Box(
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = 540.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        "Phone Agent", style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.SemiBold, color = colors.onBackground
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (running) colors.primaryContainer else colors.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                Box(Modifier.size(9.dp).background(
+                                    if (running || readyToCall) colors.primary else colors.outline,
+                                    CircleShape
+                                ))
+                                Text(
+                                    when {
+                                        running && runtime.startsWith("Online") -> "Приймач онлайн"
+                                        running -> "Приймач активний"
+                                        readyToCall -> "Готовий до роботи"
+                                        else -> "Потрібне налаштування"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                                    color = if (running) colors.onPrimaryContainer else colors.onSurface
+                                )
+                            }
+                            SelectionContainer {
+                                Text(
+                                    if (running || !runtime.startsWith("Receiver is stopped")) runtime
+                                    else "Запусти приймач, щоб зв’язатися з ChatGPT.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (running) colors.onPrimaryContainer else colors.onSurfaceVariant
+                                )
+                            }
+                            if (running || !runtime.startsWith("Receiver is stopped")) {
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            getSystemService(ClipboardManager::class.java)
+                                                ?.setPrimaryClip(ClipData.newPlainText("Phone Agent status", runtime))
+                                        }.onSuccess { message = "Статус скопійовано." }
+                                            .onFailure { message = "Не вдалося скопіювати статус." }
+                                    }
+                                ) { Text("Скопіювати статус") }
+                            }
+                            if (running) {
+                                Button(
+                                    onClick = { stopService(Intent(this@BridgeActivity, BridgeService::class.java)) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                                    shape = RoundedCornerShape(15.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                ) { Text("Зупинити приймач") }
+                            } else {
+                                Button(
+                                    onClick = { confirmArm = true },
+                                    enabled = readyToCall,
+                                    shape = RoundedCornerShape(15.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                ) { Text("Увімкнути AI-дзвінок", fontWeight = FontWeight.SemiBold) }
+                                OutlinedButton(
+                                    onClick = { requestStart(false) }, enabled = paired,
+                                    shape = RoundedCornerShape(15.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) { Text("Тест підключення (ping)") }
+                                Text(
+                                    "Один AI-дзвінок · сеанс 20 хв · дзвінок до 120 с",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (message.isNotBlank()) {
+                        Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                            Text(message, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        }
+                    }
+
+                    Surface(shape = RoundedCornerShape(22.dp), color = colors.surface, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Налаштування", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                TextButton(onClick = { settingsOpen = !settingsOpen }) {
+                                    Text(if (settingsOpen) "Згорнути" else "Відкрити")
+                                }
+                            }
+                            StatusRow("ChatGPT", paired, if (paired) "Підключено" else "Не підключено")
+                            StatusRow("OpenAI API", hasApiKey, if (hasApiKey) "Ключ збережено" else "Потрібен ключ")
+                            StatusRow("Shizuku", shizukuAvailable, if (shizukuAvailable) "Доступ надано" else "Потрібен доступ")
+
+                            if (settingsOpen) {
+                                HorizontalDivider(color = colors.outlineVariant)
+
+                                TextButton(
+                                    onClick = { pairingOpen = !pairingOpen },
+                                    modifier = Modifier.fillMaxWidth(), enabled = !running
+                                ) { Text(if (pairingOpen) "Приховати підключення" else "Налаштувати підключення ChatGPT") }
+                                if (pairingOpen) {
+                                    OutlinedButton(
+                                        onClick = ::openPairing, enabled = !running,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(if (paired) "Створити нову пару" else "Підключити ChatGPT") }
+                                    OutlinedTextField(
+                                        value = code, onValueChange = { code = it }, enabled = !running,
+                                        label = { Text("Зашифрований код") },
+                                        modifier = Modifier.fillMaxWidth(), maxLines = 3,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    Button(
+                                        onClick = ::acceptPairing, enabled = code.isNotBlank() && !running,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Підтвердити код") }
+                                    if (paired) TextButton(
+                                        onClick = {
+                                            storage.forget(); paired = false; code = ""
+                                            message = "Пару видалено локально. Створи нову пару на сайті, щоб відкликати старі дані."
+                                        }, enabled = !running, modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Видалити локальну пару") }
+                                }
+
+                                HorizontalDivider(color = colors.outlineVariant)
+                                TextButton(
+                                    onClick = {
+                                        keyOpen = !keyOpen
+                                        if (!keyOpen) key = ""
+                                    }, enabled = !running, modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (keyOpen) "Приховати ключ API" else "Налаштувати ключ OpenAI") }
+                                if (keyOpen) {
+                                    Text(
+                                        "Ключ шифрується на телефоні й не передається мосту ChatGPT.",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = key, onValueChange = { key = it }, enabled = !running,
+                                        label = { Text("Ключ OpenAI API") }, singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            try {
+                                                storage.saveApiKey(key)
+                                                key = ""; hasApiKey = true; keyOpen = false
+                                                message = "Ключ зашифровано й збережено."
+                                            } catch (_: Exception) { message = "Ключ не збережено. Перевір його формат." }
+                                        },
+                                        enabled = key.isNotBlank() && !running, modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Зберегти ключ") }
+                                    if (hasApiKey) TextButton(
+                                        onClick = { storage.forgetApiKey(); hasApiKey = false; key = ""; message = "Ключ видалено з телефона." },
+                                        enabled = !running, modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Видалити ключ") }
+                                }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                OutlinedButton(
+                                    onClick = ::requestShizuku, enabled = !running,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Перевірити доступ Shizuku") }
+                                TextButton(
+                                    onClick = {
+                                        runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                                            .onFailure { message = "Не вдалося відкрити системні налаштування батареї." }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Налаштування батареї") }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { startActivity(Intent(this@BridgeActivity, MainActivity::class.java)) },
+                        enabled = !running, modifier = Modifier.fillMaxWidth()
+                    ) { Text("Діагностика телефонного аудіо") }
+                }
+            }
+        }
+
+        if (confirmArm) AlertDialog(
+            onDismissRequest = { confirmArm = false },
+            title = { Text("Дозволити один AI-дзвінок?") },
+            text = {
+                Text("Приймач протягом 20 хвилин очікуватиме на один явно запитаний дзвінок з української SIM. Дзвінок обмежено 120 секундами. Можливі витрати оператора й OpenAI API. Співрозмовник почує, що телефонує ШІ. Для першого тесту обери людину, яка погодилася на перевірку.")
+            },
+            confirmButton = {
+                Button(onClick = { confirmArm = false; requestStart(true) }) { Text("Увімкнути") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmArm = false }) { Text("Скасувати") }
+            }
+        )
+    }
+
+    @Composable
+    private fun StatusRow(label: String, ready: Boolean, status: String) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (ready) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    status, Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    color = if (ready) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
+
     private fun shizukuReady() = runCatching {
         Shizuku.pingBinder() && Shizuku.getUid() == 2000 &&
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
+
     private fun requestShizuku() {
         message = try {
             when {
-                !Shizuku.pingBinder() -> "Start Shizuku in wireless debugging mode first."
-                Shizuku.getUid() != 2000 -> "Use Shizuku in ADB shell mode, not root."
-                shizukuReady() -> "Shizuku is already ready."
-                Shizuku.shouldShowRequestPermissionRationale() -> "Grant access in the Shizuku app."
-                else -> { Shizuku.requestPermission(95); "Approve the Shizuku permission." }
+                !Shizuku.pingBinder() -> "Спочатку запусти Shizuku через Wireless debugging."
+                Shizuku.getUid() != 2000 -> "Потрібен режим ADB Shell (не root)."
+                shizukuReady() -> "Доступ Shizuku вже надано."
+                Shizuku.shouldShowRequestPermissionRationale() -> "Дозволь доступ у застосунку Shizuku."
+                else -> { Shizuku.requestPermission(95); "Підтвердь запит Shizuku." }
             }
-        } catch (_: Exception) { "Shizuku unavailable." }
+        } catch (_: Exception) { "Shizuku недоступний." }
+        shizukuAvailable = shizukuReady()
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startReceiver() else message = "Notifications are required for a visible background test."
-    }
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        storage = BridgeStorage(this)
-        paired = runCatching { storage.credentials() != null }.getOrDefault(false)
-        hasApiKey = runCatching { storage.apiKey() != null }.getOrDefault(false)
-        Shizuku.addRequestPermissionResultListener(shizukuPermission)
-        setContent {
-            MaterialTheme {
-                Surface(Modifier.fillMaxWidth()) {
-                    Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("ChatGPT Bridge", style = MaterialTheme.typography.headlineMedium)
-                        Text("Diagnostic ping is free. Optional SIM-call mode uses your own OpenAI API account.")
-                        Text(if (paired) "Device paired" else "Device not paired", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = ::openPairing, enabled = !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Pair with ChatGPT") }
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Encrypted pairing code from Site") }, modifier = Modifier.fillMaxWidth(), enabled = !BridgeRuntime.running.value, maxLines = 3)
-                        Button(onClick = ::acceptPairing, enabled = code.isNotBlank() && !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Complete pairing") }
-                        Text("Optional AI call", style = MaterialTheme.typography.titleLarge)
-                        Text(if (hasApiKey) "OpenAI key stored on this phone (Android Keystore)." else "No OpenAI key stored.")
-                        OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("OpenAI project API key") },
-                            visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                            enabled = !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
-                            try {
-                                storage.saveApiKey(key); key = ""; hasApiKey = true; message = "Key encrypted locally."
-                            } catch (_: Exception) { message = "Key not saved. Check its format." }
-                        }, enabled = key.isNotBlank() && !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Save key locally") }
-                        OutlinedButton(onClick = { storage.forgetApiKey(); hasApiKey = false; armCall = false; key = ""; message = "Local OpenAI key removed." },
-                            enabled = hasApiKey && !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Forget OpenAI key") }
-                        OutlinedButton(onClick = ::requestShizuku, enabled = !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Grant/check Shizuku access") }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = armCall, onCheckedChange = { armCall = it }, enabled = hasApiKey && !BridgeRuntime.running.value)
-                            Text("Arm one explicitly requested Ukrainian SIM call in this 20-minute session.")
-                        }
-                        Text("Call limit: 120 seconds including dialing. Carrier and OpenAI API may charge. An AI disclosure is played before sending peer audio for AI processing. Test only with a consenting person first. No raw recording is saved or uploaded to the Bridge.",
-                            style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = ::requestStart, enabled = paired && !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (armCall) "Arm one AI call (20 min)" else "Start background ping test (20 min)")
-                        }
-                        OutlinedButton(onClick = { stopService(Intent(this@BridgeActivity, BridgeService::class.java)) }, enabled = BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Stop receiver") }
-                        Text(BridgeRuntime.message.value, style = MaterialTheme.typography.bodyLarge)
-                        if (message.isNotBlank()) Text(message)
-                        OutlinedButton(onClick = { runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }, modifier = Modifier.fillMaxWidth()) { Text("Battery optimization settings (if needed)") }
-                        OutlinedButton(onClick = { storage.forget(); paired = false; code = ""; message = "Local pairing cleared. Re-pair on the Site to revoke old credentials." }, enabled = !BridgeRuntime.running.value, modifier = Modifier.fillMaxWidth()) { Text("Forget local pairing") }
-                        Text("After the receiver starts, lock your phone and request a ping or, if armed and ready, one confirmed test call. Stop from the notification or use the normal Phone app to end an unexpected call.", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
+
     private fun openPairing() {
         try {
             val uri = Uri.parse(storage.beginPairing())
             startActivity(Intent(Intent.ACTION_VIEW, uri))
-            message = "Confirm pairing on the private Site, copy the encrypted code, and return here."
-        } catch (_: Exception) { message = "Could not open the pairing page." }
+            message = "Підтвердь сполучення на сайті та скопіюй сюди зашифрований код."
+        } catch (_: Exception) { message = "Не вдалося відкрити сторінку підключення." }
     }
+
     private fun acceptPairing() {
-        try { storage.acceptPairing(code); code = ""; paired = true; message = "Paired. Start the background test." }
-        catch (_: Exception) { message = "Invalid pairing code. Retry using a newly generated pairing link." }
+        try {
+            storage.acceptPairing(code); code = ""; paired = true; pairingOpen = false
+            message = "ChatGPT підключено."
+        } catch (_: Exception) { message = "Код не підійшов. Створи нове посилання для сполучення." }
     }
-    override fun onDestroy() {
-        key = ""
-        Shizuku.removeRequestPermissionResultListener(shizukuPermission)
-        super.onDestroy()
-    }
-    private fun requestStart() {
-        if (armCall && (!hasApiKey || !shizukuReady())) {
-            message = "Save an OpenAI API key and grant Shizuku access first."
+
+    private fun requestStart(arm: Boolean) {
+        refreshSetup()
+        if (!paired || (arm && !setupComplete())) {
+            settingsOpen = true
+            message = "Заверши підключення ChatGPT, ключа API та Shizuku."
             return
         }
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else startReceiver()
+        pendingArm = arm
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else startReceiver(arm)
     }
-    private fun startReceiver() {
-        try {
-            val enable = armCall && hasApiKey && shizukuReady()
-            startForegroundService(Intent(this, BridgeService::class.java).putExtra(BridgeService.ENABLE_CALLS, enable))
-            armCall = false
-            message = "Receiver starting…"
+
+    private fun startReceiver(arm: Boolean) {
+        pendingArm = false
+        refreshSetup()
+        // Fail closed if setup changed while the Android notifications dialog was open.
+        if (!paired || (arm && !setupComplete())) {
+            settingsOpen = true
+            message = "Змінились налаштування. Перевір підключення."
+            return
         }
-        catch (_: Exception) { message = "Unable to start receiver. Try again while the app is visible." }
+        try {
+            startForegroundService(Intent(this, BridgeService::class.java).putExtra(BridgeService.ENABLE_CALLS, arm))
+            message = ""; settingsOpen = false; key = ""
+        } catch (_: Exception) { message = "Не вдалося запустити приймач. Відкрий застосунок і повтори." }
+    }
+
+    override fun onDestroy() {
+        key = ""; code = ""
+        Shizuku.removeRequestPermissionResultListener(shizukuPermission)
+        Shizuku.removeBinderReceivedListener(shizukuReceived)
+        Shizuku.removeBinderDeadListener(shizukuDead)
+        super.onDestroy()
     }
 }

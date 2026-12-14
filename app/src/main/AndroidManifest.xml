@@ -12,7 +12,7 @@
     </queries>
     <application
         android:allowBackup="false"
-        android:label="Phone Agent Lab"
+        android:label="Phone Agent"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
         <provider
@@ -22,18 +22,16 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-        <activity android:name=".BridgeActivity" android:exported="false" />
-        <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started time-limited phone assistant polling and bounded SIM call" />
-        </service>
-        <activity
-            android:name=".MainActivity"
-            android:exported="true">
+        <activity android:name=".BridgeActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started time-limited phone assistant polling and bounded SIM call" />
+        </service>
+        <activity android:name=".MainActivity" android:exported="false" />
     </application>
 </manifest>
 

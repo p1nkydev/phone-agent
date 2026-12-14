@@ -199,3 +199,14 @@ vendor/OS-specific behavior remains unverified, including simultaneous
 TELEPHONY audio, shell dialing/endCall, and exact Telecom state text on Pixel
 Android 17. Polling uses a bounded 20-minute foreground wakelock for now;
 Firebase and passive push delivery are deferred.
+
+## 0.3.1 — shell attribution fix and simplified UI
+
+The Phone Agent launch screen is now the bridge controls; manual audio probes
+are still accessible from Diagnostics. Configuration stays on-device. The
+dedicated call service now uses the same explicitly constructed TelecomManager
+with shell attribution as the previously verified probe service, instead of
+obtaining it through the delegated ContextWrapper system-service lookup.
+Preflight reports the failing stage and exception details locally, so an
+unexpected device permission or default-SIM failure can be identified without
+starting a call. Prior pairing and credential storage are unchanged.

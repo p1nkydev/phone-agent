@@ -89,7 +89,7 @@ class BridgeService : Service() {
         cancelled.set(false)
         if (armed) {
             val serviceArgs = Shizuku.UserServiceArgs(ComponentName(this, AgentCallService::class.java))
-                .daemon(false).processNameSuffix("agent_call").version(4)
+                .daemon(false).processNameSuffix("agent_call").version(5)
             args = serviceArgs
             try { Shizuku.bindUserService(serviceArgs, connection) }
             catch (_: Exception) { armed = false; args = null }
