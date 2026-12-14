@@ -210,3 +210,14 @@ obtaining it through the delegated ContextWrapper system-service lookup.
 Preflight reports the failing stage and exception details locally, so an
 unexpected device permission or default-SIM failure can be identified without
 starting a call. Prior pairing and credential storage are unchanged.
+
+## 0.3.2 — device-side emergency classification
+
+The test call reached the phone but was blocked before dialing by the shell
+emergency classification. The normal Phone Agent app UID now calls Android's
+TelephonyManager.isEmergencyNumber for both exact E.164 and corresponding
+domestic number before permitting the authenticated shell service to dial. A
+positive emergency result or a failure to verify in the app still blocks the
+call. A positive shell classification also blocks it. The shell service checks
+the narrow E.164 allowlist independently. Full diagnostic codes are displayed
+with call results for easier device testing.

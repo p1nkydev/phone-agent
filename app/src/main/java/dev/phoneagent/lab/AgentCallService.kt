@@ -130,15 +130,22 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
         runCatching { preflightInternal() }.getOrElse(::preflightError)
     }
 
-    override fun dial(number: String, seconds: Int, owner: IBinder): String = authorized {
+    override fun dial(number: String, seconds: Int, owner: IBinder, verifiedNonEmergency: Boolean): String = authorized {
         synchronized(stateLock) {
             if (!CallPolicy.allowed(number)) return@synchronized "number_not_allowed"
+            if (!verifiedNonEmergency) return@synchronized "app_emergency_check_required"
             if (seconds !in 10..CallPolicy.MAX_SECONDS) return@synchronized "invalid_deadline"
             val pre = runCatching { preflightInternal() }.getOrElse(::preflightError)
             if (pre != "ready") return@synchronized pre
-            // Last local check against platform emergency-number classification; never dial such a number.
-            val telephony = requireNotNull(context.getSystemService(TelephonyManager::class.java))
-            if (runCatching { telephony.isEmergencyNumber(number) }.getOrDefault(true)) return@synchronized "emergency_or_unverified"
+            // The UID-checked companion already performed the authoritative non-emergency
+            // check in its normal app process. Some Android builds reject this API
+            // for com.android.shell even though Telecom itself is permitted.
+            // If the shell can classify the number, never override a positive result.
+            val shellEmergency = runCatching {
+                val telephony = requireNotNull(context.getSystemService(TelephonyManager::class.java))
+                telephony.isEmergencyNumber(number)
+            }.getOrNull()
+            if (shellEmergency == true) return@synchronized "shell_emergency_number"
             val account = try { telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) } catch (e: Exception) {
                 return@synchronized "default_SIM_${e.javaClass.simpleName}"
             } ?: return@synchronized "select_default_SIM"

@@ -2,7 +2,8 @@ package dev.phoneagent.lab;
 
 interface IAgentCall {
     String preflight() = 1;
-    String dial(String number, int seconds, IBinder owner) = 2;
+    // The authenticated companion must successfully check the exact number via its native TelephonyManager.
+    String dial(String number, int seconds, IBinder owner, boolean verifiedNonEmergency) = 2;
     String state() = 3;
     boolean openAudio() = 4;
     byte[] readPcm() = 5;

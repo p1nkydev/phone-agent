@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.telephony.TelephonyManager
 import androidx.compose.runtime.mutableStateOf
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
@@ -89,7 +90,7 @@ class BridgeService : Service() {
         cancelled.set(false)
         if (armed) {
             val serviceArgs = Shizuku.UserServiceArgs(ComponentName(this, AgentCallService::class.java))
-                .daemon(false).processNameSuffix("agent_call").version(5)
+                .daemon(false).processNameSuffix("agent_call").version(6)
             args = serviceArgs
             try { Shizuku.bindUserService(serviceArgs, connection) }
             catch (_: Exception) { armed = false; args = null }
@@ -137,7 +138,8 @@ class BridgeService : Service() {
                                                     CallPolicy.MAX_SECONDS, ((deadline - SystemClock.elapsedRealtime()) / 1000L).toInt())
                                                 val output = if (seconds < 10) CallResult("failed", "Receiver window is ending; no call made.")
                                                     else executeCall(credentials, commandId, client, key, number, task, seconds)
-                                                lastResult = "Call ${output.status}: ${output.summary}"
+                                                lastResult = "Call ${output.status}: ${output.summary}" +
+                                                    (output.diagnostics?.let { "\nDiagnosis: $it" } ?: "")
                                                 BridgeRuntime.update(true, lastResult)
                                                 // Retrying the receipt is safe; the server never repeats dialing.
                                                 for (attempt in 0..1) {
@@ -199,9 +201,22 @@ class BridgeService : Service() {
         var dialAttempt = false
         try {
             if (callCancel.get() || cancelled.get()) return CallResult("cancelled", "Cancelled before dialing.")
+            update("validating_number")
+            // Check in the real app UID before any privileged operation. Never treat
+            // a failure as a safe number; the same exact string is passed to dial().
+            if (!CallPolicy.allowed(number)) return CallResult("failed", "Number not allowed.", "number_not_allowed")
+            val emergency = try {
+                val telephony = requireNotNull(getSystemService(TelephonyManager::class.java))
+                telephony.isEmergencyNumber(number) || telephony.isEmergencyNumber("0" + number.substring(4))
+            } catch (e: Exception) {
+                return CallResult("failed", "Android could not verify that the destination is non-emergency. No call made.",
+                    "app_emergency_check_${e.javaClass.simpleName}")
+            }
+            if (emergency) return CallResult("failed", "Emergency destinations are not allowed.", "app_emergency_number")
+            if (callCancel.get() || cancelled.get()) return CallResult("cancelled", "Cancelled before dialing.")
             update("dialing")
             dialAttempt = true
-            val start = client.dial(number, seconds, owner)
+            val start = client.dial(number, seconds, owner, true)
             if (start != "dialing") {
                 result = when (start) {
                     "busy" -> CallResult("busy", "Another call is active; no call made.")
