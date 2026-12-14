@@ -90,7 +90,7 @@ class BridgeService : Service() {
         cancelled.set(false)
         if (armed) {
             val serviceArgs = Shizuku.UserServiceArgs(ComponentName(this, AgentCallService::class.java))
-                .daemon(false).processNameSuffix("agent_call").version(6)
+                .daemon(false).processNameSuffix("agent_call").version(7)
             args = serviceArgs
             try { Shizuku.bindUserService(serviceArgs, connection) }
             catch (_: Exception) { armed = false; args = null }
@@ -251,12 +251,12 @@ class BridgeService : Service() {
             if (dialAttempt) {
                 runCatching { client.stop() }
                 var finalState = runCatching { client.state() }.getOrDefault("inspect_phone_manually")
-                val wait = SystemClock.elapsedRealtime() + 3500L
+                val wait = SystemClock.elapsedRealtime() + 6500L
                 while (finalState in setOf("active", "dialing", "stopping") && SystemClock.elapsedRealtime() < wait) {
                     runCatching { Thread.sleep(100) }
                     finalState = runCatching { client.state() }.getOrDefault("inspect_phone_manually")
                 }
-                if (finalState in setOf("active", "dialing", "stopping", "inspect_phone_manually")) {
+                if (finalState in setOf("active", "dialing", "stopping") || finalState.startsWith("inspect_phone_manually")) {
                     result = CallResult("failed", "Check the Phone app manually — hangup could not be verified. ${result.summary}".take(700), finalState)
                     BridgeRuntime.update(true, result.summary)
                 }
@@ -299,7 +299,7 @@ class BridgeService : Service() {
         // and allow the worker's best-effort result upload before unbinding.
         Thread({
             runCatching { client?.stop() }
-            runCatching { runningWorker?.join(4000) }
+            runCatching { runningWorker?.join(8000) }
             if (serviceArgs != null) handler.post {
                 runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
             }

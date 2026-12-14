@@ -69,20 +69,26 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
 
     private val stateLock = Any()
     private val audioLock = Any()
+    private val hangupLock = Any()
     @Volatile private var current: Session? = null
     @Volatile private var status = "idle"
     private var record: AudioRecord? = null
     private var track: AudioTrack? = null
-    private class Session(val owner: IBinder, val started: Long, val deadline: Long) {
+    private class Session(
+        val owner: IBinder, val started: Long, val deadline: Long,
+        val selectedSim: TelecomLiveParser.SelectedSim
+    ) {
         val cancelled = AtomicBoolean(false)
         val death = IBinder.DeathRecipient { cancelled.set(true) }
+        // Tentative outgoing identity cannot authorize capture or hangup until the selected
+        // SIM account is verified on the same sole live call.
+        @Volatile var tentativeId: String? = null
         @Volatile var callId: String? = null
         @Volatile var verifiedAt = 0L
         @Volatile var active = false
         @Volatile var wasActive = false
         @Volatile var finishStatus = "ended"
     }
-    private data class LiveCall(val id: String, val state: String, val normalSim: Boolean)
 
     private inline fun <T> authorized(block: () -> T): T {
         check(Binder.getCallingUid() == ownerUid) { "Untrusted Binder caller" }
@@ -122,8 +128,10 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
         if (checkStep("phone_account") { manager.getPhoneAccount(account)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) } != true)
             return "default_account_not_SIM"
         // Require recognizable live-call section before placing anything.
-        val calls = checkStep("live_calls") { liveCalls() } ?: return "telecom_state_unavailable"
-        if (calls.isNotEmpty()) return "busy"
+        when (val live = checkStep("live_calls") { liveCalls() }) {
+            is TelecomLiveParser.Result.Unavailable -> return "telecom_state_unavailable:preflight_${live.shape}"
+            is TelecomLiveParser.Result.Calls -> if (live.calls.isNotEmpty()) return "busy"
+        }
         return "ready"
     }
     override fun preflight(): String = authorized {
@@ -149,8 +157,16 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
             val account = try { telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) } catch (e: Exception) {
                 return@synchronized "default_SIM_${e.javaClass.simpleName}"
             } ?: return@synchronized "select_default_SIM"
+            // Revalidate the exact selected account immediately before dialing; a default
+            // SIM change between readiness and execution must not weaken ownership.
+            if (runCatching {
+                    telecom.getPhoneAccount(account)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)
+                }.getOrNull() != true) return@synchronized "default_account_not_SIM"
+            val selected = TelecomLiveParser.SelectedSim(
+                account.componentName.flattenToString(), account.id, account.userHandle.toString()
+            )
             val now = SystemClock.elapsedRealtime()
-            val session = Session(owner, now, now + seconds * 1000L)
+            val session = Session(owner, now, now + seconds * 1000L, selected)
             try { owner.linkToDeath(session.death, 0) } catch (_: Exception) { return@synchronized "owner_unavailable" }
             current = session
             status = "dialing"
@@ -172,86 +188,141 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
     }
 
     /**
-     * AOSP dumpsys telecom: parse ONLY the live mCalls block, never historical calls, numbers,
-     * account identifiers, transcripts or event logs. The dump process is stopped after that
-     * block. A vendor format change must fail closed; isInCall alone cannot establish answer.
+     * Only the live mCalls section is interpreted. Stop reading at its boundary and never
+     * store, log or return the dump itself. Android limits the command to two seconds;
+     * the pure parser returns only fixed redacted shape diagnostics on failure.
      */
-    private fun liveCalls(): List<LiveCall>? {
-        val proc = java.lang.ProcessBuilder("/system/bin/dumpsys", "-t", "1", "telecom")
-            .redirectErrorStream(true).start()
+    private fun liveCalls(selected: TelecomLiveParser.SelectedSim? = null): TelecomLiveParser.Result {
+        val proc = try {
+            java.lang.ProcessBuilder("/system/bin/dumpsys", "-t", "2", "telecom")
+                .redirectErrorStream(true).start()
+        } catch (e: Exception) {
+            return TelecomLiveParser.Result.Unavailable("dump_start_${e.javaClass.simpleName}")
+        }
         try {
-            proc.inputStream.bufferedReader().use { reader ->
-                var baseIndent = -1
-                val calls = mutableListOf<LiveCall>()
-                repeat(2500) {
-                    val line = reader.readLine() ?: return if (baseIndent >= 0) calls else null
-                    val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) line.length else it }
-                    val trimmed = line.trim()
-                    if (baseIndent < 0) {
-                        if (trimmed == "mCalls:") baseIndent = indent
-                    } else if (trimmed.isNotEmpty()) {
-                        if (indent <= baseIndent) return calls
-                        val match = Regex("^\\[Call id=([^, ]+), state=([A-Z_]+),").find(trimmed) ?: return null
-                        val normal = trimmed.contains("com.android.phone") &&
-                            trimmed.contains("voip=false") && trimmed.contains("childs(0)") &&
-                            trimmed.contains("has_parent(false)")
-                        calls.add(LiveCall(match.groupValues[1], match.groupValues[2], normal))
-                        if (calls.size > 4) return null
-                    }
-                }
+            return proc.inputStream.bufferedReader().use { reader ->
+                TelecomLiveParser.parse(reader.lineSequence(), selected)
             }
-            return null
-        } finally { proc.destroyForcibly() }
+        } catch (e: Exception) {
+            return TelecomLiveParser.Result.Unavailable("dump_read_${e.javaClass.simpleName}")
+        } finally {
+            proc.destroyForcibly()
+        }
     }
 
+    private fun revokeAudio(s: Session) {
+        s.active = false
+        s.verifiedAt = 0L
+    }
+
+    private fun owned(s: Session, call: TelecomLiveParser.LiveCall): Boolean =
+        s.callId != null && call.id == s.callId &&
+            call.account == TelecomLiveParser.Account.MATCH && call.isolated && !call.incoming && !call.voip
+
     private fun monitor(s: Session) {
+        var unavailableSince = 0L
+        var attempts = 0
+        var ambiguitySince = 0L
         try {
             while (current === s) {
+                val live = liveCalls(s.selectedSim)
                 val now = SystemClock.elapsedRealtime()
-                val calls = runCatching { liveCalls() }.getOrNull()
-                if (calls == null) {
-                    s.finishStatus = "telecom_state_unavailable"
+                if (live is TelecomLiveParser.Result.Unavailable) {
+                    revokeAudio(s)
+                    if (unavailableSince == 0L) unavailableSince = now
+                    attempts++
+                    s.finishStatus = "telecom_state_unavailable:monitor_${live.shape}_try$attempts"
+                    // While connecting, tolerate a brief dump format/initialization race.
+                    // Once audio was enabled, never resume after an unreadable snapshot.
+                    if (s.wasActive || s.cancelled.get() || now >= s.deadline ||
+                        attempts >= 3 || now - unavailableSince >= 4_000L) break
+                    Thread.sleep(200)
+                    continue
+                }
+                unavailableSince = 0L
+                attempts = 0
+                val calls = (live as TelecomLiveParser.Result.Calls).calls
+                val call = calls.singleOrNull()
+
+                if (calls.size > 1) {
+                    revokeAudio(s)
+                    s.finishStatus = "ambiguous_call_state:multiple_live_calls"
                     break
                 }
-                val call = calls.singleOrNull()
-                if (s.callId == null && call != null && call.normalSim &&
-                    call.state in setOf("CONNECTING", "DIALING", "SELECT_PHONE_ACCOUNT")) {
-                    s.callId = call.id
-                }
-                if (s.callId != null && call != null && call.id == s.callId && call.normalSim) {
-                    s.active = call.state == "ACTIVE" && audio.mode == AudioManager.MODE_IN_CALL && telecom.isInCall
-                    if (s.active) { s.wasActive = true; s.verifiedAt = now; status = "active" }
-                    else {
-                        s.verifiedAt = 0
-                        if (s.wasActive || call.state in setOf("DISCONNECTED", "DISCONNECTING", "ABORTED")) break
+                if (call != null) {
+                    if (call.incoming || call.voip || call.account == TelecomLiveParser.Account.OTHER) {
+                        revokeAudio(s)
+                        // An unrelated/incoming/nonselected call may have appeared since
+                        // preflight. Never associate or end it.
+                        s.finishStatus = "ambiguous_call_state:nonselected_call"
+                        break
+                    }
+                    if (s.tentativeId == null && call.state in TelecomLiveParser.outgoingStates) {
+                        s.tentativeId = call.id
+                    }
+                    if (s.tentativeId != null && call.id != s.tentativeId) {
+                        revokeAudio(s)
+                        s.finishStatus = "ambiguous_call_state:call_id_changed"
+                        break
+                    }
+                    // The target account may still be null during selection/connecting.
+                    // Promotion is possible only after observing the same outgoing ID
+                    // and the verified exact default SIM with a non-conference topology.
+                    if (s.tentativeId == call.id && call.account == TelecomLiveParser.Account.MATCH &&
+                        call.isolated && !call.voip && !call.incoming) s.callId = call.id
+
+                    if (owned(s, call)) {
+                        ambiguitySince = 0L
+                        // Reject transient active audio without Telecom-confirmed ACTIVE.
+                        s.active = call.state == "ACTIVE" && audio.mode == AudioManager.MODE_IN_CALL && telecom.isInCall
+                        if (s.active) {
+                            s.wasActive = true; s.verifiedAt = now; status = "active"; s.finishStatus = "ended"
+                        } else {
+                            s.verifiedAt = 0L
+                            if (s.wasActive || call.state in setOf("DISCONNECTED", "DISCONNECTING", "ABORTED")) {
+                                s.finishStatus = if (s.wasActive) "ended" else "no_answer"
+                                break
+                            }
+                        }
+                    } else {
+                        revokeAudio(s)
+                        if (ambiguitySince == 0L) ambiguitySince = now
+                        val shape = "account_${call.account.name.lowercase()}_isolated${if (call.isolated) 1 else 0}_outgoing${if (s.tentativeId != null) 1 else 0}_state_${call.state.lowercase()}"
+                        s.finishStatus = "ambiguous_call_state:$shape"
+                        // Connecting may momentarily lack a target. If it goes ACTIVE
+                        // before any outgoing evidence, never adopt it just for being sole.
+                        if (s.wasActive || call.state in setOf("RINGING", "ANSWERED", "ON_HOLD", "HOLDING") ||
+                            (call.state == "ACTIVE" && s.tentativeId == null) ||
+                            now - ambiguitySince >= 4_000L) break
                     }
                 } else {
-                    s.active = false
-                    s.verifiedAt = 0
-                    if (s.callId != null || calls.isNotEmpty()) {
-                        s.finishStatus = if (s.wasActive && calls.isEmpty()) "ended" else "ambiguous_call_state"
+                    revokeAudio(s)
+                    ambiguitySince = 0L
+                    if (s.tentativeId != null) {
+                        s.finishStatus = if (s.wasActive) "ended" else "no_answer"
                         break
                     }
                 }
                 if (s.cancelled.get()) {
                     s.finishStatus = "cancelled"
-                    // Give a just-requested dial a moment to acquire its outgoing call ID.
+                    // Give a just-requested dial a brief chance to acquire a matching
+                    // outgoing call ID; never blindly end a newly-arrived call.
                     if (s.callId != null || now - s.started >= 2200L) break
                 }
                 if (now >= s.deadline || (!s.wasActive && now - s.started >= 40_000L)) {
                     s.finishStatus = if (s.wasActive) "timeout" else "no_answer"
                     break
                 }
-                if (!s.wasActive && calls.isEmpty() && now - s.started >= 5_000L && !telecom.isInCall) {
+                if (!s.wasActive && calls.isEmpty() && now - s.started >= 7_000L && !telecom.isInCall) {
                     s.finishStatus = "no_answer"
                     break
                 }
-                Thread.sleep(350)
+                Thread.sleep(250)
             }
-        } catch (_: Exception) { s.finishStatus = "telecom_monitor_failed" }
-        finally {
-            s.active = false
-            s.verifiedAt = 0
+        } catch (e: Exception) {
+            s.finishStatus = "telecom_monitor_failed:${e.javaClass.simpleName}"
+        } finally {
+            revokeAudio(s)
             closeAudio()
             // Never end someone else's incoming, held, emergency or concurrent call.
             val hangup = runCatching { hangupOwned(s) }.getOrDefault(false)
@@ -259,19 +330,38 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
             synchronized(stateLock) {
                 if (current === s) {
                     current = null
-                    status = if (hangup) s.finishStatus else "inspect_phone_manually"
+                    status = if (hangup) s.finishStatus else "inspect_phone_manually:${s.finishStatus}"
                 }
             }
         }
     }
 
-    private fun hangupOwned(s: Session): Boolean {
-        if (!telecom.isInCall) return true
-        val calls = liveCalls() ?: return false
-        val call = calls.singleOrNull() ?: return false
-        if (call.id != s.callId || !call.normalSim || call.state !in setOf("CONNECTING", "DIALING", "ACTIVE", "SELECT_PHONE_ACCOUNT")) return false
-        @Suppress("DEPRECATION")
-        return telecom.endCall() || !telecom.isInCall
+    private fun hangupOwned(s: Session): Boolean = synchronized(hangupLock) {
+        var endRequested = false
+        val deadline = SystemClock.elapsedRealtime() + 3_500L
+        do {
+            val live = liveCalls(s.selectedSim)
+            if (live is TelecomLiveParser.Result.Calls) {
+                if (live.calls.isEmpty() && !telecom.isInCall) return@synchronized true
+                val call = live.calls.singleOrNull() ?: return@synchronized false
+                // A transient null target can become available during cleanup; only an
+                // already observed outgoing ID with exact matching SIM may be promoted.
+                if (s.callId == null && s.tentativeId == call.id &&
+                    call.account == TelecomLiveParser.Account.MATCH && call.isolated && !call.incoming && !call.voip)
+                    s.callId = call.id
+                if (!owned(s, call)) return@synchronized false
+                if (call.state in setOf("DISCONNECTED", "DISCONNECTING", "ABORTED")) {
+                    // Wait for verified disappearance rather than ending another call.
+                } else if (!endRequested && call.state in TelecomLiveParser.outgoingStates + "ACTIVE") {
+                    @Suppress("DEPRECATION")
+                    val accepted = telecom.endCall()
+                    if (!accepted && telecom.isInCall) return@synchronized false
+                    endRequested = true
+                } else if (!endRequested) return@synchronized false
+            }
+            Thread.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return@synchronized false
     }
 
     private fun active(): Boolean {

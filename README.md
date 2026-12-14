@@ -221,3 +221,12 @@ positive emergency result or a failure to verify in the app still blocks the
 call. A positive shell classification also blocks it. The shell service checks
 the narrow E.164 allowlist independently. Full diagnostic codes are displayed
 with call results for easier device testing.
+
+## 0.3.3 — robust Telecom state verification
+
+The test reached Telecom dialing after the non-emergency check but the live
+state parser was unable to establish an answered call. This version improves
+parsing of the live call section, retries short initial dump failures within
+the bounded dialing window, and reports redacted diagnostic stages. Audio
+and hangup still require verified call ownership; never assume an answered
+call from OFFHOOK alone or automatically retry an unanswered/unknown call.
