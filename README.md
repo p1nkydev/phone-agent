@@ -245,3 +245,20 @@ form separate local completion gates. The assistant must provide concrete
 answer evidence and a task-specific summary; error/refusal/timeout remain
 unsuccessful. The short result is a model paraphrase, not a verified
 transcript. The device does not retain the raw audio.
+
+## 0.3.5 — assistant profile and call duration
+
+Open **Асистент** in the Android setup card to choose a name, a built-in
+Realtime voice (Marin or Cedar), preferred conversational style, optional
+opening phrase, and whether a separate permission question is required.
+The AI and online-processing disclosure is always spoken. Skip the
+repeated question only for people who already agreed to AI-assisted calls;
+refusal still stops the conversation. Both modes require an actual
+task-specific answer before reporting completion.
+
+The maximum call duration is configurable between 30 and 600 seconds;
+the default is 120 seconds and includes dialing/ringing. The phone
+snapshots the settings when arming the receiver and passes the chosen
+limit to the bridge, which validates it and tracks the corresponding
+completion deadline. An older bridge can still impose its original
+120-second ceiling. Shizuku's UserService revision is bumped to 8.

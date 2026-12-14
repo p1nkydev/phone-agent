@@ -5,7 +5,7 @@ package dev.phoneagent.lab
  * The server's distinct committed VAD items and actual question-playback boundary must
  * precede the model's result. IDs/counters live only in this call; no input transcript.
  */
-internal class ConversationGate {
+internal class ConversationGate(private val askConsent: Boolean = true) {
     private val speechStarts = mutableMapOf<String, Boolean>()
     private val committed = mutableSetOf<String>()
     private var consentAt: Int? = null
@@ -15,10 +15,11 @@ internal class ConversationGate {
         private set
     val peerTurns: Int get() = committed.size
     val consented: Boolean get() = consentAt != null
+    val canDiscussTask: Boolean get() = !askConsent || consented
 
     fun speechStarted(id: String) {
         if (id.isNotBlank() && id.length <= 128 && speechStarts.size < 128) {
-            speechStarts.putIfAbsent(id, consented && questionPlayed)
+            speechStarts.putIfAbsent(id, canDiscussTask && questionPlayed)
         }
     }
 
@@ -28,18 +29,18 @@ internal class ConversationGate {
         // A commit without speech-start is not positive evidence after playback.
         val afterQuestion = speechStarts.remove(id) ?: return false
         committed.add(id)
-        if (afterQuestion && consented && questionPlayed) taskReplies++
+        if (afterQuestion && canDiscussTask && questionPlayed) taskReplies++
         return true
     }
 
     fun acceptConsent(evidence: String): Boolean {
-        if (consented || peerTurns < 1 || evidence.trim().length < 2) return false
+        if (!askConsent || consented || peerTurns < 1 || evidence.trim().length < 2) return false
         consentAt = peerTurns
         return true
     }
 
     fun markQuestionPlayed(): Boolean {
-        if (!consented) return false
+        if (!canDiscussTask) return false
         questionPlayed = true
         return true
     }
@@ -50,9 +51,9 @@ internal class ConversationGate {
     }
 
     fun completeRejection(summary: String, evidence: String): String? = when {
-        !consented -> "The person has not given verified consent. Ask for consent and wait for an actual spoken reply."
+        !canDiscussTask -> "The person has not given verified consent. Ask for consent and wait for an actual spoken reply."
         !questionPlayed -> "The authorized task question has not finished playing. Ask the actual task question and wait."
-        peerTurns < 2 || taskReplies < 1 -> "No distinct peer speech turn occurred after the task question. Wait for the person's actual reply; do not end."
+        peerTurns < (if (askConsent) 2 else 1) || taskReplies < 1 -> "No distinct peer speech turn occurred after the task question. Wait for the person's actual reply; do not end."
         !concrete(evidence) -> "Provide a concrete task-specific paraphrase of the person's actual answer, not a vague completion claim. Ask a follow-up if needed."
         !concrete(summary) -> "Report the specific result or answer, not merely that the call was completed."
         else -> null

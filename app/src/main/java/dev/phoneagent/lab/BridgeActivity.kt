@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -86,6 +87,10 @@ class BridgeActivity : ComponentActivity() {
     private var key by mutableStateOf("")
     private var hasApiKey by mutableStateOf(false)
     private var selectedModel by mutableStateOf(BridgeStorage.MODEL_QUALITY)
+    private var profile by mutableStateOf(AssistantProfile())
+    private var editingProfile by mutableStateOf(false)
+    private var profileDraft by mutableStateOf(AssistantProfile())
+    private var durationDraft by mutableStateOf("120")
     private var shizukuAvailable by mutableStateOf(false)
     private var settingsOpen by mutableStateOf(false)
     private var pairingOpen by mutableStateOf(false)
@@ -135,6 +140,7 @@ class BridgeActivity : ComponentActivity() {
 
     private fun refreshSetup() {
         selectedModel = storage.model()
+        profile = storage.profile()
         paired = runCatching { storage.credentials() != null }.getOrDefault(false)
         hasApiKey = runCatching { storage.apiKey() != null }.getOrDefault(false)
         shizukuAvailable = shizukuReady()
@@ -224,7 +230,7 @@ class BridgeActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 ) { Text("Тест підключення (ping)") }
                                 Text(
-                                    "Один AI-дзвінок · сеанс 20 хв · дзвінок до 120 с",
+                                    "Один AI-дзвінок · сеанс 20 хв · дзвінок до ${profile.maxSeconds} с",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant
                                 )
@@ -249,6 +255,20 @@ class BridgeActivity : ComponentActivity() {
                             StatusRow("ChatGPT", paired, if (paired) "Підключено" else "Не підключено")
                             StatusRow("OpenAI API", hasApiKey, if (hasApiKey) "Ключ збережено" else "Потрібен ключ")
                             StatusRow("Shizuku", shizukuAvailable, if (shizukuAvailable) "Доступ надано" else "Потрібен доступ")
+
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(profile.name, style = MaterialTheme.typography.titleSmall)
+                                    Text("Дзвінок до ${profile.maxSeconds} с", style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant)
+                                }
+                                TextButton(onClick = {
+                                    profileDraft = profile
+                                    durationDraft = profile.maxSeconds.toString()
+                                    editingProfile = true
+                                }, enabled = !running) { Text("Асистент") }
+                            }
 
                             if (settingsOpen) {
                                 HorizontalDivider(color = colors.outlineVariant)
@@ -370,11 +390,14 @@ class BridgeActivity : ComponentActivity() {
             }
         }
 
+        if (editingProfile) ProfileDialog()
         if (confirmArm) AlertDialog(
             onDismissRequest = { confirmArm = false },
             title = { Text("Дозволити один AI-дзвінок?") },
             text = {
-                Text("Приймач протягом 20 хвилин очікуватиме на один явно запитаний дзвінок з української SIM. Дзвінок обмежено 120 секундами. Можливі витрати оператора й OpenAI API. Співрозмовник почує, що телефонує ШІ. Для першого тесту обери людину, яка погодилася на перевірку.")
+                Text("Приймач протягом 20 хвилин очікуватиме на один явно запитаний дзвінок з української SIM. ${profile.name} може розмовляти до ${profile.maxSeconds} с (включно з набором). Можливі витрати оператора й OpenAI API. " +
+                    if (profile.askConsent) "Співрозмовник почує представлення ШІ та запит на згоду."
+                    else "Без повторного запиту на згоду: використовуй лише для людей, які вже погодилися на AI-дзвінки. Асистент все одно повідомить, що він ШІ.")
             },
             confirmButton = {
                 Button(onClick = { confirmArm = false; requestStart(true) }) { Text("Увімкнути") }
@@ -382,6 +405,81 @@ class BridgeActivity : ComponentActivity() {
             dismissButton = {
                 TextButton(onClick = { confirmArm = false }) { Text("Скасувати") }
             }
+        )
+    }
+
+    @Composable
+    private fun ProfileDialog() {
+        val colors = MaterialTheme.colorScheme
+        val validTime = durationDraft.toIntOrNull()?.let { it in CallPolicy.MIN_SECONDS..CallPolicy.MAX_SECONDS } == true
+        AlertDialog(
+            onDismissRequest = { editingProfile = false },
+            title = { Text("Асистент") },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = profileDraft.name, onValueChange = { profileDraft = profileDraft.copy(name = it.take(40)) },
+                        label = { Text("Ім’я") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Text("Голос", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("marin" to "Marin", "cedar" to "Cedar").forEach { (voice, label) ->
+                            FilterChip(selected = profileDraft.voice == voice,
+                                onClick = { profileDraft = profileDraft.copy(voice = voice) },
+                                label = { Text(label) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = profileDraft.style, onValueChange = { profileDraft = profileDraft.copy(style = it.take(800)) },
+                        label = { Text("Стиль спілкування") }, minLines = 3, maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = profileDraft.opening, onValueChange = { profileDraft = profileDraft.copy(opening = it.take(250)) },
+                        label = { Text("Додаткова вступна фраза") }, placeholder = { Text("Кирило попросив набрати тебе…") },
+                        minLines = 2, maxLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                    )
+                    Text(profileDraft.disclosure(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Запитувати згоду", style = MaterialTheme.typography.titleSmall)
+                            Text(if (profileDraft.askConsent) "Перед початком розмови." else "Без повторного запиту, якщо людина вже погодилась.",
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                        Switch(checked = profileDraft.askConsent,
+                            onCheckedChange = { profileDraft = profileDraft.copy(askConsent = it) })
+                    }
+                    HorizontalDivider(color = colors.outlineVariant)
+                    OutlinedTextField(
+                        value = durationDraft,
+                        onValueChange = { durationDraft = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Макс. час дзвінка, с") }, isError = !validTime,
+                        supportingText = { Text("30–600 с, включно з набором номера") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(60, 120, 300).forEach { seconds ->
+                            FilterChip(selected = durationDraft.toIntOrNull() == seconds,
+                                onClick = { durationDraft = seconds.toString() },
+                                label = { Text("${seconds / 60} хв") })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(enabled = validTime && profileDraft.name.isNotBlank(), onClick = {
+                    profile = profileDraft.copy(maxSeconds = durationDraft.toInt()).normalized()
+                    storage.saveProfile(profile)
+                    editingProfile = false
+                    message = "Налаштування асистента збережено."
+                }) { Text("Зберегти") }
+            },
+            dismissButton = { TextButton(onClick = { editingProfile = false }) { Text("Скасувати") } }
         )
     }
 

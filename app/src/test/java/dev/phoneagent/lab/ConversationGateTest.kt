@@ -19,6 +19,21 @@ class ConversationGateTest {
         assertNotNull(gate.completeRejection("Працюють до 18:00", "Сказали, що працюють до 18:00"))
     }
 
+    @Test fun priorAgreementModeDoesNotPretendConsentAndStillRequiresAnswer() {
+        val gate = ConversationGate(askConsent = false)
+        assertFalse(gate.consented)
+        assertTrue(gate.canDiscussTask)
+        assertNotNull(gate.completeRejection("У нього гарний настрій", "Сказав, що має гарний настрій"))
+        gate.speechStarted("early")
+        assertTrue(gate.markQuestionPlayed())
+        gate.committed("early")
+        assertNotNull(gate.completeRejection("У нього гарний настрій", "Сказав, що має гарний настрій"))
+        gate.speechStarted("answer")
+        gate.committed("answer")
+        assertNull(gate.completeRejection("У нього гарний настрій", "Сказав, що має гарний настрій"))
+        assertFalse(gate.consented)
+    }
+
     @Test fun onlyDistinctPostQuestionSpeechCanCompleteSpecificAnswer() {
         val gate = ConversationGate()
         gate.speechStarted("consent")

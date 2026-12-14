@@ -98,6 +98,21 @@ internal class BridgeStorage(context: Context) {
         require(value == MODEL_QUALITY || value == MODEL_ECONOMY)
         prefs.edit().putString("realtime_model", value).apply()
     }
+    fun profile(): AssistantProfile = AssistantProfile(
+        name = prefs.getString("assistant_name", null) ?: AssistantProfile().name,
+        voice = prefs.getString("assistant_voice", null) ?: AssistantProfile().voice,
+        style = prefs.getString("assistant_style", null) ?: AssistantProfile().style,
+        opening = prefs.getString("assistant_opening", null).orEmpty(),
+        askConsent = prefs.getBoolean("assistant_ask_consent", true),
+        maxSeconds = prefs.getInt("assistant_max_seconds", CallPolicy.DEFAULT_SECONDS)
+    ).normalized()
+    fun saveProfile(profile: AssistantProfile) {
+        val p = profile.normalized()
+        prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", p.voice)
+            .putString("assistant_style", p.style).putString("assistant_opening", p.opening)
+            .putBoolean("assistant_ask_consent", p.askConsent)
+            .putInt("assistant_max_seconds", p.maxSeconds).apply()
+    }
     fun forgetApiKey() { prefs.edit().remove("openai_key").apply() }
     fun forget() { prefs.edit().remove("credentials").remove("pending").apply() }
 }
