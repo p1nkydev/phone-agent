@@ -182,7 +182,8 @@ requires real device testing.
    the normal Phone app to inspect/end the call yourself. No hidden fallback
    to the local microphone or speaker.
 6. Once active audio is verified the phone connects directly to OpenAI's
-   `gpt-realtime-2.1-mini` WebSocket endpoint; carrier fees and API charges apply.
+   `gpt-realtime-2.1` WebSocket endpoint (Quality; default), or
+   `gpt-realtime-2.1-mini` (Economy); carrier fees and API charges apply.
    The generated AI disclosure is played before any peer PCM is sent; the
    assistant asks permission to continue. It should stop on refusal. Only
    in-memory mono PCM (8/24 kHz conversion) is streamed to OpenAI, with no
@@ -230,3 +231,17 @@ parsing of the live call section, retries short initial dump failures within
 the bounded dialing window, and reports redacted diagnostic stages. Audio
 and hangup still require verified call ownership; never assume an answered
 call from OFFHOOK alone or automatically retry an unanswered/unknown call.
+
+## 0.3.4 — model selection and conversation completion
+
+The on-device settings offer **Quality** (full GPT-Realtime-2.1, default) or
+**Economy** (GPT-Realtime-2.1 mini). Stop the receiver before switching models;
+the selected value is retained across restarts and applies to the next armed
+session. The existing API key and pairing stay unchanged. Both models use
+metered API billing.
+
+Consent, task question playback, and a later distinct VAD speech item now
+form separate local completion gates. The assistant must provide concrete
+answer evidence and a task-specific summary; error/refusal/timeout remain
+unsuccessful. The short result is a model paraphrase, not a verified
+transcript. The device does not retain the raw audio.

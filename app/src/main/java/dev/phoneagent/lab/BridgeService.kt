@@ -70,6 +70,7 @@ class BridgeService : Service() {
         val credentials = runCatching { storage.credentials() }.getOrNull()
         if (credentials == null) { BridgeRuntime.update(false, "Pair with ChatGPT first."); stopSelf(); return START_NOT_STICKY }
         val key = if (intent?.getBooleanExtra(ENABLE_CALLS, false) == true) runCatching { storage.apiKey() }.getOrNull() else null
+        val model = storage.model()
         armed = key != null && shizukuReady()
         try {
             val nm = requireNotNull(getSystemService(NotificationManager::class.java))
@@ -137,7 +138,7 @@ class BridgeService : Service() {
                                                 val seconds = minOf(claim.optInt("max_seconds", CallPolicy.MAX_SECONDS),
                                                     CallPolicy.MAX_SECONDS, ((deadline - SystemClock.elapsedRealtime()) / 1000L).toInt())
                                                 val output = if (seconds < 10) CallResult("failed", "Receiver window is ending; no call made.")
-                                                    else executeCall(credentials, commandId, client, key, number, task, seconds)
+                                                    else executeCall(credentials, commandId, client, key, model, number, task, seconds)
                                                 lastResult = "Call ${output.status}: ${output.summary}" +
                                                     (output.diagnostics?.let { "\nDiagnosis: $it" } ?: "")
                                                 BridgeRuntime.update(true, lastResult)
@@ -175,7 +176,7 @@ class BridgeService : Service() {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
-    private fun executeCall(credentials: DeviceCredentials, id: String, client: IAgentCall, key: String,
+    private fun executeCall(credentials: DeviceCredentials, id: String, client: IAgentCall, key: String, model: String,
                             number: String, task: String, seconds: Int): CallResult {
         val callCancel = AtomicBoolean(cancelled.get())
         activeCancel = callCancel
@@ -235,7 +236,7 @@ class BridgeService : Service() {
                     state == "active" -> {
                         update("opening_audio")
                         if (!client.openAudio()) CallResult("failed", "Verified TELEPHONY audio could not open.", "direct_audio_8k")
-                        else RealtimeCall(client, key, task, callCancel, deadline, ::update).run()
+                        else RealtimeCall(client, key, model, task, callCancel, deadline, ::update).run()
                     }
                     state == "no_answer" || state == "dialing" -> CallResult("no_answer", "No verified answer before the deadline.")
                     else -> CallResult("failed", "Could not verify an answered outgoing SIM call.", state)

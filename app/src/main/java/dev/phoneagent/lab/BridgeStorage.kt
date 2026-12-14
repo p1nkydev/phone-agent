@@ -19,6 +19,8 @@ internal data class DeviceCredentials(val deviceId: String, val deviceToken: Str
 internal class BridgeStorage(context: Context) {
     private val prefs = context.getSharedPreferences("phone_agent_bridge", Context.MODE_PRIVATE)
     companion object {
+        const val MODEL_QUALITY = "gpt-realtime-2.1"
+        const val MODEL_ECONOMY = "gpt-realtime-2.1-mini"
         const val SITE = "https://kirilo-phone-agent-bridge.blonddahlia4.chatgpt.site"
         private const val ALIAS = "phone_agent_bridge_storage_v1"
         private const val FLAGS = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
@@ -89,6 +91,12 @@ internal class BridgeStorage(context: Context) {
     fun apiKey(): String? {
         val bytes = get("openai_key") ?: return null
         return try { bytes.toString(Charsets.UTF_8) } finally { bytes.fill(0) }
+    }
+    fun model(): String =
+        if (prefs.getString("realtime_model", null) == MODEL_ECONOMY) MODEL_ECONOMY else MODEL_QUALITY
+    fun saveModel(value: String) {
+        require(value == MODEL_QUALITY || value == MODEL_ECONOMY)
+        prefs.edit().putString("realtime_model", value).apply()
     }
     fun forgetApiKey() { prefs.edit().remove("openai_key").apply() }
     fun forget() { prefs.edit().remove("credentials").remove("pending").apply() }

@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -83,6 +85,7 @@ class BridgeActivity : ComponentActivity() {
     private var message by mutableStateOf("")
     private var key by mutableStateOf("")
     private var hasApiKey by mutableStateOf(false)
+    private var selectedModel by mutableStateOf(BridgeStorage.MODEL_QUALITY)
     private var shizukuAvailable by mutableStateOf(false)
     private var settingsOpen by mutableStateOf(false)
     private var pairingOpen by mutableStateOf(false)
@@ -109,6 +112,7 @@ class BridgeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         storage = BridgeStorage(this)
         refreshSetup()
         settingsOpen = !setupComplete()
@@ -130,6 +134,7 @@ class BridgeActivity : ComponentActivity() {
     }
 
     private fun refreshSetup() {
+        selectedModel = storage.model()
         paired = runCatching { storage.credentials() != null }.getOrDefault(false)
         hasApiKey = runCatching { storage.apiKey() != null }.getOrDefault(false)
         shizukuAvailable = shizukuReady()
@@ -246,6 +251,38 @@ class BridgeActivity : ComponentActivity() {
                             StatusRow("Shizuku", shizukuAvailable, if (shizukuAvailable) "Доступ надано" else "Потрібен доступ")
 
                             if (settingsOpen) {
+                                HorizontalDivider(color = colors.outlineVariant)
+                                Text("Модель розмови", style = MaterialTheme.typography.titleSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = selectedModel == BridgeStorage.MODEL_QUALITY,
+                                        enabled = !running,
+                                        onClick = {
+                                            storage.saveModel(BridgeStorage.MODEL_QUALITY)
+                                            selectedModel = BridgeStorage.MODEL_QUALITY
+                                        },
+                                        label = { Text("Якість") }
+                                    )
+                                    FilterChip(
+                                        selected = selectedModel == BridgeStorage.MODEL_ECONOMY,
+                                        enabled = !running,
+                                        onClick = {
+                                            storage.saveModel(BridgeStorage.MODEL_ECONOMY)
+                                            selectedModel = BridgeStorage.MODEL_ECONOMY
+                                        },
+                                        label = { Text("Економія") }
+                                    )
+                                }
+                                Text(
+                                    if (selectedModel == BridgeStorage.MODEL_QUALITY)
+                                        "GPT-Realtime-2.1 · вища якість"
+                                    else "GPT-Realtime-2.1 mini · менші витрати",
+                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                                )
+                                if (running) Text(
+                                    "Зупини приймач, щоб змінити модель.",
+                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                                )
                                 HorizontalDivider(color = colors.outlineVariant)
 
                                 TextButton(
