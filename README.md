@@ -1,0 +1,144 @@
+# Phone Agent Lab (v0.1)
+
+**An experimental, offline Android diagnostic tool, not yet an AI phone agent.**
+The goal of this first version is to establish whether a stock Pixel 9 Pro (Android 17)
+can read SIM-call downlink audio and inject generated PCM into the uplink using an
+ADB-backed Shizuku UserService. No root, bootloader unlock, custom dialer, API key,
+cloud backend or additional host is required for this experiment.
+
+There is no device validation yet. System audio interception is vendor/OS-dependent;
+a passing permission check, successful AudioRecord initialization, or AudioTrack.write
+alone does not establish successful two-way audio. A real second participant must
+confirm the test.
+
+## Build
+
+Requirements:
+
+- Android Studio supporting AGP 8.9.2 (or command-line Android development tools)
+- JDK 17 (Gradle JDK and Java toolchain)
+- Android SDK Platform 35 and Build Tools 35.0.0
+- Network access to download Gradle, Android/Google Maven and Maven Central dependencies
+
+The repository includes the official Gradle 8.11.1 wrapper. The wrapper JAR and
+distribution checksum were checked against [Gradle release checksums](https://gradle.org/release-checksums/).
+The app uses Kotlin 2.1.10, Compose BOM 2025.03.00, Activity Compose 1.10.1, and
+Shizuku API/provider 13.1.5. minSdk 33; compileSdk/targetSdk 35. Running on a newer
+Android OS does not require compiling against that OS. The hidden APIs may have
+changed by Android 17; that is exactly what this experiment checks.
+
+```sh
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+On Windows use `gradlew.bat`. Alternatively open the repository in Android Studio,
+sync Gradle and run the app on the phone. On GitHub, the **Android debug build**
+workflow runs the tests and produces a debug APK artifact when Actions and connector
+permissions allow it. Do not assume that a newly pushed workflow has passed until
+its run is green. There is no release key or production signing.
+
+## Setup on the phone
+
+1. Install Shizuku from its [official project](https://shizuku.rikka.app/) and start
+   it with wireless debugging in Developer Options ([guide](https://shizuku.rikka.app/guide/setup/)).
+   Shizuku must show that it is running. The app requires shell UID 2000, not root.
+   Android normally requires starting Shizuku again after a reboot.
+2. Install the debug APK. Open **Phone Agent Lab**, tap **Connect / grant access**,
+   and approve the specific Shizuku permission. Never approve an unknown APK.
+3. Tap **Refresh diagnostics**. Check UID 2000, permissions, `AudioManager.mode`,
+   `isPstnCallAudioInterceptable`, and any TELEPHONY input/output devices.
+   Outside a normal answered call, `MODE_NORMAL` is expected.
+4. Use your normal Phone app to start an ordinary cellular SIM call with a
+   consenting person (have a second person listen on their own phone).
+   Do not test with an unsuspecting business or emergency/premium number.
+   The experiment does not attempt to call any number automatically.
+5. Once the call is answered, return to Phone Agent Lab, refresh diagnostics again,
+   and confirm that the mode is **IN_CALL**. Check the consent box.
+6. First select **Call redirection / shell identity**, 8 kHz, and tap
+   **Read downlink meter (12 s)**. Keep locally silent, ask the other person to
+   speak (then stay silent), and check whether RMS/peak and non-silent frame counts
+   change with their speech. Repeat with the local microphone muted via normal
+   Phone UI to distinguish actual downlink PCM from acoustic microphone pickup.
+   Restore mute state afterwards. Try 16 kHz if initialization fails.
+7. Separately tap **Send 0.6 s test tone**. The other person should hear a brief
+   low/high two-note signal. A local sound or sample count is NOT enough:
+   ensure the remote person actually hears the signal. Repeat with the local mic
+   muted in the normal Phone UI to rule out a locally played sound leaking into
+   the mic. Muting can also disable legitimate injected audio on some devices,
+   so report both muted and unmuted results.
+8. Test the other route options separately if useful. Tap **Copy diagnostic text**
+   then report the output, route, sample rate, actual remote behavior, and whether
+   the meter followed the peer's voice. No raw audio is logged or copied.
+9. Tap **Stop now** or uncheck consent to cancel. End the ordinary call yourself.
+   Disconnect the UserService when finished.
+
+### Route choices
+
+| Route | Downlink | Uplink |
+|---|---|---|
+| Call redirection / shell identity | AOSP VOICE_DOWNLINK capture preset plus PSTN call redirection, explicit shell attribution | USAGE_CALL_ASSISTANT plus PSTN call redirection, explicit shell attribution |
+| AudioManager platform helpers | Hidden SystemApi helper getCallDownlinkExtractionAudioRecord | Hidden SystemApi helper getCallUplinkInjectionAudioTrack |
+| Direct telephony route | VOICE_DOWNLINK source, preferred TELEPHONY input and verified routed device | Voice communication track, preferred TELEPHONY output and verified routed device before non-silent PCM |
+
+The direct mode does not silently fall back to the microphone, speaker or a
+different peripheral: samples from an unverified input route are discarded, and
+no tone will be sent unless the output route is explicitly TELEPHONY. The call
+redirection APIs may not report a conventional routed device; they can also be
+rejected by the installed framework. The UI deliberately labels every option as
+a hypothesis, not a guaranteed working route.
+
+The screen reports shell permission grants (not grants to the normal application).
+A permissions denial is NOT fixed by granting arbitrary app permissions or root
+access; report it as a device restriction. The helper path is included to compare
+it against the explicitly attributed builder path (the helper may reject the
+UserService's attribution).
+
+### Troubleshooting
+
+- **Not in call:** the normal phone call may still be ringing, disconnected, VoIP
+  or an unsupported route. The app requires both MODE_IN_CALL and Telecom's
+  ongoing-call flag.
+- **UID is not 2000:** restart Shizuku in wireless-debugging mode. Do not root the
+  phone to try this lab.
+- **isPstnCallAudioInterceptable is false:** system call redirection may be
+  unsupported; try the direct route only if TELEPHONY devices are exposed.
+- **NoSuchMethodException / SecurityException / unsupported build:** hidden APIs
+  or permissions may differ on the firmware; send the diagnostic text.
+- **No PCM / always zero:** try the alternate rate, then another route. If the
+  route sounds local instead of remote, report the failure. Do not increase the
+  tone volume or attempt repeated automatic tests.
+- **Audio seems affected:** tap Stop, leave the app, end the test call if necessary,
+  disconnect and revoke Shizuku access. The lab never changes system audio mode,
+  default phone roles, volume, global routing, or AppOps settings.
+- After testing, revoke Shizuku access if you do not need it.
+
+## Architecture and scope
+
+- The Compose UI connects through the Shizuku permission flow to a separate,
+  shell-UID UserService. Binder requests explicitly authorize each bounded probe.
+- The service restricts calling UID, requires an answered normal call and polls
+  its state. A test stops on cancellation, caller process death, call ending,
+  app leaving the foreground, or its deadline (12 seconds for metering, 3 seconds
+  for a 0.6-second tone). Android/HAL operations themselves may take additional
+  time to return; no always-on background tests are supported by this version.
+- Downlink data is reduced in memory to normalized RMS/peak and frame counters;
+  raw buffers are cleared. The output signal is synthesized at a modest amplitude.
+  No call recording, transcript, contact data, phone number, internet permission,
+  audio upload, external API, background call recording or automatic dialing.
+- There is no Realtime model, task queue, call management, or ChatGPT plugin yet.
+  Do not use this for actual calls until hardware support is established. Those
+  modules depend on the first two experiments succeeding.
+- No assumption is made that the tests continue while the screen is locked;
+  the screen must remain visible. A future foreground-service and call-control
+  test will be a separate step.
+
+## Technical references
+
+- [Shizuku API/UserService (context, Binder, reserved destroy transaction)](https://github.com/RikkaApps/Shizuku-API)
+- [AOSP AudioManager: system PSTN interception and uplink/downlink APIs](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/media/java/android/media/AudioManager.java)
+- [AOSP Shell permission declarations](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/packages/Shell/AndroidManifest.xml)
+- [AudioRecord.Builder](https://developer.android.com/reference/android/media/AudioRecord.Builder)
+- [AudioTrack.Builder](https://developer.android.com/reference/android/media/AudioTrack.Builder)
+- [AGP 8.9 compatibility](https://developer.android.com/build/releases/agp-8-9-0-release-notes)
+- [Independent call redirection/Shizuku technical report (other test devices)](https://blog.sparktour.me/en/posts/2026/10/10/android-shizuku-cellular-sip-gateway/)
