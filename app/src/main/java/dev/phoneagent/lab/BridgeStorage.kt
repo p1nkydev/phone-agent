@@ -80,5 +80,16 @@ internal class BridgeStorage(context: Context) {
             return DeviceCredentials(obj.getString("device_id"), obj.getString("device_token"), obj.getString("site_token"))
         } finally { bytes.fill(0) }
     }
+    fun saveApiKey(key: String) {
+        val trimmed = key.trim()
+        require(trimmed.startsWith("sk-") && trimmed.length in 20..512 && !trimmed.any { it.isWhitespace() }) { "Invalid key format" }
+        val bytes = trimmed.toByteArray(Charsets.UTF_8)
+        try { put("openai_key", bytes) } finally { bytes.fill(0) }
+    }
+    fun apiKey(): String? {
+        val bytes = get("openai_key") ?: return null
+        return try { bytes.toString(Charsets.UTF_8) } finally { bytes.fill(0) }
+    }
+    fun forgetApiKey() { prefs.edit().remove("openai_key").apply() }
     fun forget() { prefs.edit().remove("credentials").remove("pending").apply() }
 }

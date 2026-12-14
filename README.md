@@ -147,3 +147,55 @@ UserService's attribution).
 ## 0.2.0 — ChatGPT bridge connectivity test
 
 This version preserves the manual SIM audio probes and adds a separate **ChatGPT Bridge / pairing test** screen. No API costs, automatic dialing, or audio capture occur in bridge mode. Pair using the private Site link opened from the app, approve the pairing in your browser, copy the encrypted pairing envelope (not a raw credential), and paste it into the app. Start the 20-minute foreground receiver, lock the phone and ask the ChatGPT Phone Agent Bridge plugin to send a test ping. The result includes whether Android reported the screen locked. The receiver uses HTTPS, a revocable device credential, encrypted Android Keystore storage and a visible Stop notification. Re-pairing revokes prior device credentials. If Doze delays the request, repeat after configuring unrestricted battery for this personal test. No background reliability has been confirmed until tested on the actual phone.
+
+
+## 0.3.0 — one experimental AI call per armed session
+
+The manual audio diagnostics and existing Bridge pairing remain available. The
+private Bridge passes only your explicitly confirmed task and the permitted
+Ukrainian E.164 number to the phone; the app performs a one-shot server claim
+before any dialing. There is no retry/redial after a lost claim response.
+The device runs a bounded Shizuku call-control service and a separate foreground
+polling receiver. It is **not** a production dialer; the full path on Android 17
+requires real device testing.
+
+1. Start Shizuku in ADB (wireless debugging) mode and approve access. If using
+   dual SIM, select your normal default SIM for outgoing calls.
+2. Install the APK/update and open **ChatGPT Bridge**. Pair as in 0.2.0 if
+   necessary. Create a dedicated, restricted OpenAI API project key with API
+   billing enabled and paste it into the password field; never paste the key
+   into ChatGPT or GitHub. The key is encrypted by Android Keystore and only sent
+   to api.openai.com over TLS. Remove it with **Forget OpenAI key**.
+3. Tick **Arm one explicitly requested Ukrainian SIM call** and tap **Arm one
+   AI call (20 min)**. Wait for the receiver's **Call readiness: ready**. The
+   notification and Bridge screen can stop the session. A ping-only session is
+   still free, does not dial, and requires no key or Shizuku.
+4. Ask ChatGPT Phone Agent Bridge to call a consenting test participant on a
+   normal Ukrainian number. Confirm the exact number and task. A call requires
+   one fresh local arming, a server claim, and no existing/concurrent call. The
+   receiver remains online for pings after disarming; stop and re-arm for another
+   call. The 120-second cap includes dialing and ringing.
+5. The app's Shizuku UserService requires a verifiable sole outgoing SIM call in
+   Telecom, then opens the direct TELEPHONY downlink and uplink together at
+   8 kHz. If the active call ID, route, permissions, default SIM, or audio
+   access cannot be checked, it aborts. If hangup ownership is uncertain, use
+   the normal Phone app to inspect/end the call yourself. No hidden fallback
+   to the local microphone or speaker.
+6. Once active audio is verified the phone connects directly to OpenAI's
+   `gpt-realtime-2.1-mini` WebSocket endpoint; carrier fees and API charges apply.
+   The generated AI disclosure is played before any peer PCM is sent; the
+   assistant asks permission to continue. It should stop on refusal. Only
+   in-memory mono PCM (8/24 kHz conversion) is streamed to OpenAI, with no
+   recording or transcript saved locally or sent to the Bridge. API data
+   handling is subject to your API account's settings and OpenAI policies.
+   The Bridge receives a short task result or a failure reason; it never
+   receives the OpenAI key or audio.
+7. Use a consenting second phone first. Verify that both parties hear one
+   another, the AI identifies itself, responds appropriately, and the call
+   ends. The first complete test is required before any real business calls.
+
+Revoke Shizuku access and remove the API key if no longer needed. Device
+vendor/OS-specific behavior remains unverified, including simultaneous
+TELEPHONY audio, shell dialing/endCall, and exact Telecom state text on Pixel
+Android 17. Polling uses a bounded 20-minute foreground wakelock for now;
+Firebase and passive push delivery are deferred.
