@@ -70,10 +70,18 @@ class CallProbeService @Keep constructor(private val appContext: Context?) : ICa
         ShellAttributionContext(context.createPackageContext(SHELL_PACKAGE, 0))
     }
     private val audio by lazy { requireNotNull(shellContext.getSystemService(AudioManager::class.java)) }
+    // ContextWrapper.getSystemService delegates to its base ContextImpl. TelecomManager
+    // may then replace that context with the companion application's context.
+    // Construct it explicitly with the actual shell attribution instead.
+    private val telecom by lazy {
+        TelecomManager::class.java.getConstructor(Context::class.java).newInstance(shellContext)
+    }
 
     private class ShellAttributionContext(base: Context) : ContextWrapper(base) {
         override fun getPackageName() = SHELL_PACKAGE
         override fun getOpPackageName() = SHELL_PACKAGE
+        override fun getApplicationContext(): Context = this
+        override fun getAttributionTag(): String? = null
         override fun getAttributionSource(): AttributionSource =
             AttributionSource.Builder(Process.myUid()).setPackageName(SHELL_PACKAGE).build()
     }
@@ -93,7 +101,13 @@ class CallProbeService @Keep constructor(private val appContext: Context?) : ICa
 
     override fun diagnostics(): String {
         checkCaller()
-        return buildString {
+        return asShell {
+            buildDiagnostics()
+        }
+    }
+
+    private fun buildDiagnostics(): String = buildString {
+            appendLine("Probe service revision: 2 (explicit shell TelecomManager)")
             appendLine("Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}; ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("UserService UID: ${Process.myUid()} (expected 2000)")
             if (Process.myUid() != SHELL_UID) {
@@ -103,6 +117,7 @@ class CallProbeService @Keep constructor(private val appContext: Context?) : ICa
             runCatching {
                 val context = shellContext
                 appendLine("Attribution package: ${context.attributionSource.packageName}")
+                appendLine("Application context package: ${context.applicationContext.opPackageName}")
                 for (permission in PERMISSIONS) {
                     val granted = context.checkPermission(permission, Process.myPid(), Process.myUid()) == GRANTED
                     appendLine("${permission.substringAfterLast('.')}: ${if (granted) "granted" else "DENIED"}")
@@ -116,6 +131,12 @@ class CallProbeService @Keep constructor(private val appContext: Context?) : ICa
                 }
             }.onFailure { appendLine("Diagnostic error: ${detail(it)}") }
         }.trim()
+
+    // Only called after checkCaller(), or from our own test worker. Do not carry
+    // an incoming app Binder identity into framework services.
+    private inline fun <T> asShell(block: () -> T): T {
+        val identity = Binder.clearCallingIdentity()
+        return try { block() } finally { Binder.restoreCallingIdentity(identity) }
     }
 
     override fun status(): String {
@@ -151,8 +172,10 @@ class CallProbeService @Keep constructor(private val appContext: Context?) : ICa
         synchronized(lock) {
             if (current != null) return "A test is already running; stop it first."
             try {
-                requireActiveCall()
-                requirePermissions(route)
+                asShell {
+                    requireActiveCall()
+                    requirePermissions(route)
+                }
             } catch (e: Exception) {
                 lastStatus = "Blocked: ${detail(e)}"
                 return lastStatus
@@ -218,8 +241,9 @@ class CallProbeService @Keep constructor(private val appContext: Context?) : ICa
         if (route != ROUTE_DIRECT_TELEPHONY) check(interceptable()) { "Platform reports PSTN audio inaccessible" }
     }
 
-    private fun telecomInCall(): Boolean =
-        requireNotNull(shellContext.getSystemService(TelecomManager::class.java)).isInCall
+    private fun telecomInCall(): Boolean = asShell {
+        telecom.isInCall
+    }
 
     private fun requireActiveCall() {
         // Deliberately excludes normal media, VoIP and ringing modes.

@@ -215,6 +215,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        // Update the call state after the user returns from the Phone app.
+        if (connected && !busy && !running) refreshDiagnostics()
         handler.post(poll)
     }
 
@@ -268,7 +270,7 @@ class MainActivity : ComponentActivity() {
     private fun connectUserService() {
         if (closed || !foreground || boundRequested) return
         val serviceArgs = Shizuku.UserServiceArgs(ComponentName(this, CallProbeService::class.java))
-            .daemon(false).processNameSuffix("probe").version(1)
+            .daemon(false).processNameSuffix("probe").version(2)
         args = serviceArgs
         boundRequested = true
         busy = true
