@@ -264,7 +264,7 @@ class BridgeActivity : ComponentActivity() {
                                         color = colors.onSurfaceVariant)
                                 }
                                 TextButton(onClick = {
-                                    profileDraft = profile
+                                    profileDraft = profile.copy(greeting = profile.disclosure())
                                     durationDraft = profile.maxSeconds.toString()
                                     editingProfile = true
                                 }, enabled = !running) { Text("Асистент") }
@@ -419,7 +419,12 @@ class BridgeActivity : ComponentActivity() {
                 Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
-                        value = profileDraft.name, onValueChange = { profileDraft = profileDraft.copy(name = it.take(40)) },
+                        value = profileDraft.name, onValueChange = {
+                            val old = profileDraft
+                            val changed = old.copy(name = it.take(40))
+                            profileDraft = if (old.greeting == old.defaultGreeting())
+                                changed.copy(greeting = changed.defaultGreeting()) else changed
+                        },
                         label = { Text("Ім’я") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     )
@@ -437,11 +442,25 @@ class BridgeActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )
                     OutlinedTextField(
+                        value = profileDraft.greeting,
+                        onValueChange = { profileDraft = profileDraft.copy(greeting = it.take(500)) },
+                        label = { Text("Повний текст привітання") },
+                        placeholder = { Text(profileDraft.defaultGreeting()) },
+                        isError = !profileDraft.greetingValid(),
+                        supportingText = {
+                            Text("Вільно змінюй весь текст. Вкажи, що це ШІ-асистент і що розмова обробляється онлайн." +
+                                if (profileDraft.askConsent) " Додай запит на згоду." else "")
+                        },
+                        minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                    )
+                    TextButton(onClick = { profileDraft = profileDraft.copy(greeting = profileDraft.defaultGreeting()) }) {
+                        Text("Відновити стандартне привітання")
+                    }
+                    OutlinedTextField(
                         value = profileDraft.opening, onValueChange = { profileDraft = profileDraft.copy(opening = it.take(250)) },
                         label = { Text("Додаткова вступна фраза") }, placeholder = { Text("Кирило попросив набрати тебе…") },
                         minLines = 2, maxLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )
-                    Text(profileDraft.disclosure(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -451,7 +470,12 @@ class BridgeActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                         Switch(checked = profileDraft.askConsent,
-                            onCheckedChange = { profileDraft = profileDraft.copy(askConsent = it) })
+                            onCheckedChange = {
+                                val old = profileDraft
+                                val changed = old.copy(askConsent = it)
+                                profileDraft = if (old.greeting == old.defaultGreeting())
+                                    changed.copy(greeting = changed.defaultGreeting()) else changed
+                            })
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     OutlinedTextField(
@@ -472,7 +496,7 @@ class BridgeActivity : ComponentActivity() {
                 }
             },
             confirmButton = {
-                Button(enabled = validTime && profileDraft.name.isNotBlank(), onClick = {
+                Button(enabled = validTime && profileDraft.name.isNotBlank() && profileDraft.greetingValid(), onClick = {
                     profile = profileDraft.copy(maxSeconds = durationDraft.toInt()).normalized()
                     storage.saveProfile(profile)
                     editingProfile = false

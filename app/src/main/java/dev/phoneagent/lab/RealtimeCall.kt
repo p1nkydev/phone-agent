@@ -173,12 +173,7 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
             .put("tool_choice", if (kind == Kind.DISCLOSURE || kind == Kind.FAREWELL) "none" else "auto")))
     }
 
-    private fun validDisclosure(transcript: String): Boolean {
-        val normalized = transcript.lowercase()
-        return normalized.contains("асистент") &&
-            (normalized.contains("ші") || normalized.contains("штучн")) &&
-            normalized.contains("оброб") && (!profile.askConsent || normalized.contains("згод"))
-    }
+    private fun validDisclosure(transcript: String): Boolean = profile.isDisclosureValid(transcript)
 
     private fun validQuestion(transcript: String): Boolean {
         val t = transcript.trim().lowercase()
