@@ -238,6 +238,8 @@ class BridgeService : Service() {
                     state == "active" -> {
                         update("opening_audio")
                         if (!client.openAudio()) CallResult("failed", "Verified TELEPHONY audio could not open.", "direct_audio_8k")
+                        else if (VoiceModel.fromApiName(model) == VoiceModel.LIVE)
+                            LiveCall(client, key, profile, task, callCancel, deadline, ::update).run()
                         else RealtimeCall(client, key, model, profile, task, callCancel, deadline, ::update).run()
                     }
                     state == "no_answer" || state == "dialing" -> CallResult("no_answer", "No verified answer before the deadline.")

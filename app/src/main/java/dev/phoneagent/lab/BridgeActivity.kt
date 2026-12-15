@@ -273,30 +273,20 @@ class BridgeActivity : ComponentActivity() {
                             if (settingsOpen) {
                                 HorizontalDivider(color = colors.outlineVariant)
                                 Text("Модель розмови", style = MaterialTheme.typography.titleSmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                VoiceModel.entries.forEach { option ->
                                     FilterChip(
-                                        selected = selectedModel == BridgeStorage.MODEL_QUALITY,
+                                        selected = selectedModel == option.apiName,
                                         enabled = !running,
                                         onClick = {
-                                            storage.saveModel(BridgeStorage.MODEL_QUALITY)
-                                            selectedModel = BridgeStorage.MODEL_QUALITY
+                                            storage.saveModel(option.apiName)
+                                            selectedModel = option.apiName
                                         },
-                                        label = { Text("Якість") }
-                                    )
-                                    FilterChip(
-                                        selected = selectedModel == BridgeStorage.MODEL_ECONOMY,
-                                        enabled = !running,
-                                        onClick = {
-                                            storage.saveModel(BridgeStorage.MODEL_ECONOMY)
-                                            selectedModel = BridgeStorage.MODEL_ECONOMY
-                                        },
-                                        label = { Text("Економія") }
+                                        label = { Text(option.label) },
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                                 Text(
-                                    if (selectedModel == BridgeStorage.MODEL_QUALITY)
-                                        "GPT-Realtime-2.1 · вища якість"
-                                    else "GPT-Realtime-2.1 mini · менші витрати",
+                                    VoiceModel.fromApiName(selectedModel).description,
                                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
                                 )
                                 if (running) Text(
