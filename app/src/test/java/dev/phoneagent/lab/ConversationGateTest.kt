@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationGateTest {
+    @Test fun pendingSpeechBlocksResponseUntilCommit() {
+        val gate = ConversationGate(askConsent = false)
+        assertFalse(gate.hasPendingSpeech)
+        gate.speechStarted("first")
+        assertTrue(gate.hasPendingSpeech)
+        assertTrue(gate.committed("first"))
+        assertFalse(gate.hasPendingSpeech)
+        gate.speechStarted("continuation")
+        assertTrue(gate.hasPendingSpeech)
+        assertFalse(gate.committed("unrelated"))
+        assertTrue(gate.hasPendingSpeech)
+        assertTrue(gate.committed("continuation"))
+        assertFalse(gate.hasPendingSpeech)
+    }
+
     @Test fun consentAloneNeverCompletesTask() {
         val gate = ConversationGate()
         assertFalse(gate.acceptConsent("Так"))

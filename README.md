@@ -262,3 +262,7 @@ snapshots the settings when arming the receiver and passes the chosen
 limit to the bridge, which validates it and tracks the corresponding
 completion deadline. An older bridge can still impose its original
 120-second ceiling. Shizuku's UserService revision is bumped to 8.
+
+## 0.3.6 — patient turn taking and spoken goodbye
+
+Server VAD waits for 1.8 seconds of silence before committing a peer turn. A further 350 ms grace interval lets a resumed utterance block the next response; no response or timeout reprompt is created while detected peer speech is pending. A verified outcome now triggers a separate tool-free farewell and the client drains its audio before hanging up. The call duration and explicit cancellation still take precedence; an interrupted farewell is recorded in diagnostics when it cannot be verified.
