@@ -262,3 +262,13 @@ snapshots the settings when arming the receiver and passes the chosen
 limit to the bridge, which validates it and tracks the corresponding
 completion deadline. An older bridge can still impose its original
 120-second ceiling. Shizuku's UserService revision is bumped to 8.
+
+## 0.3.6 — patient turn taking and spoken goodbye
+
+Server VAD waits for 1.8 seconds of silence before committing a peer turn. A further 350 ms grace interval lets a resumed utterance block the next response; no response or timeout reprompt is created while detected peer speech is pending. A verified outcome now triggers a separate tool-free farewell and the client drains its audio before hanging up. The call duration and explicit cancellation still take precedence; an interrupted farewell is recorded in diagnostics when it cannot be verified.
+
+The Assistant settings now allow editing the full first spoken greeting. A valid custom greeting replaces the default entirely. It must still identify the caller as an AI assistant, mention online processing, and request consent when that setting is enabled. The optional post-disclosure opening phrase is retained separately.
+
+## 0.3.7 — four selectable voice models
+
+Choose GPT-Live-1.1 (experimental), GPT-Realtime-2.1, GPT-Realtime-2.1 mini or GPT-Realtime-1.5 in the receiver settings. Existing selections are preserved; the default remains Realtime-2.1. The model is snapshotted when arming. GPT-Live uses its own full-duplex WebSocket session and a GPT-5.6-Luna Responses delegation backend with locally guarded consent and outcome tools. Its separate usage is billed by active duration and backend tokens. The app transmits silence rather than peer audio before verified disclosure; it drains farewell audio before ending on a verified outcome when possible. Live has no automatic fallback to a different paid model. GPT-Live requires a real-device API/account and consenting peer test before practical use. No transcript or raw audio is saved locally.

@@ -93,9 +93,9 @@ internal class BridgeStorage(context: Context) {
         return try { bytes.toString(Charsets.UTF_8) } finally { bytes.fill(0) }
     }
     fun model(): String =
-        if (prefs.getString("realtime_model", null) == MODEL_ECONOMY) MODEL_ECONOMY else MODEL_QUALITY
+        VoiceModel.fromApiName(prefs.getString("realtime_model", null)).apiName
     fun saveModel(value: String) {
-        require(value == MODEL_QUALITY || value == MODEL_ECONOMY)
+        require(VoiceModel.entries.any { it.apiName == value })
         prefs.edit().putString("realtime_model", value).apply()
     }
     fun profile(): AssistantProfile = AssistantProfile(
@@ -103,6 +103,7 @@ internal class BridgeStorage(context: Context) {
         voice = prefs.getString("assistant_voice", null) ?: AssistantProfile().voice,
         style = prefs.getString("assistant_style", null) ?: AssistantProfile().style,
         opening = prefs.getString("assistant_opening", null).orEmpty(),
+        greeting = prefs.getString("assistant_greeting", null).orEmpty(),
         askConsent = prefs.getBoolean("assistant_ask_consent", true),
         maxSeconds = prefs.getInt("assistant_max_seconds", CallPolicy.DEFAULT_SECONDS)
     ).normalized()
@@ -110,6 +111,7 @@ internal class BridgeStorage(context: Context) {
         val p = profile.normalized()
         prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", p.voice)
             .putString("assistant_style", p.style).putString("assistant_opening", p.opening)
+            .putString("assistant_greeting", p.greeting)
             .putBoolean("assistant_ask_consent", p.askConsent)
             .putInt("assistant_max_seconds", p.maxSeconds).apply()
     }
