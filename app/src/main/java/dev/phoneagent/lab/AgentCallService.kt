@@ -142,7 +142,7 @@ class AgentCallService @Keep constructor(private val appContext: Context?) : IAg
         synchronized(stateLock) {
             if (!CallPolicy.allowed(number)) return@synchronized "number_not_allowed"
             if (!verifiedNonEmergency) return@synchronized "app_emergency_check_required"
-            if (seconds !in 10..CallPolicy.MAX_SECONDS) return@synchronized "invalid_deadline"
+            if (seconds < CallPolicy.MIN_SECONDS) return@synchronized "invalid_deadline"
             val pre = runCatching { preflightInternal() }.getOrElse(::preflightError)
             if (pre != "ready") return@synchronized pre
             // The UID-checked companion already performed the authoritative non-emergency

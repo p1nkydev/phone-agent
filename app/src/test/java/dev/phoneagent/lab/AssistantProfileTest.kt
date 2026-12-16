@@ -6,8 +6,10 @@ import org.junit.Test
 class AssistantProfileTest {
     @Test fun defaultsAndBounds() {
         assertEquals(120, AssistantProfile().maxSeconds)
-        assertEquals(30, AssistantProfile(maxSeconds=0).normalized().maxSeconds)
-        assertEquals(600, AssistantProfile(maxSeconds=999).normalized().maxSeconds)
+        assertEquals(1, AssistantProfile(maxSeconds=0).normalized().maxSeconds)
+        assertEquals(999, AssistantProfile(maxSeconds=999).normalized().maxSeconds)
+        assertEquals(7200, AssistantProfile(maxSeconds=7200).normalized().maxSeconds)
+        assertEquals(Int.MAX_VALUE, AssistantProfile(maxSeconds=Int.MAX_VALUE).normalized().maxSeconds)
         assertEquals("marin", AssistantProfile(voice="unknown").normalized().voice)
     }
 

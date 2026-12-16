@@ -35,7 +35,7 @@ internal object BridgeRuntime {
     fun update(active: Boolean, text: String) { main.post { running.value = active; message.value = text } }
 }
 
-/** User-started foreground receiver, hard 20 minute deadline and one explicitly armed call. */
+/** User-started foreground receiver, 20-minute wait for one explicitly armed call. */
 class BridgeService : Service() {
     private val cancelled = AtomicBoolean(false)
     @Volatile private var worker: Thread? = null
@@ -80,19 +80,19 @@ class BridgeService : Service() {
             val stop = PendingIntent.getService(this, 1, Intent(this, BridgeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val notification = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setContentTitle(if (armed) "Phone Agent • one SIM call armed" else "Phone Agent • diagnostic receiver")
-                .setContentText("20-minute session. Tap Stop to cancel.")
+                .setContentText("20-minute wait for a call. Tap Stop to cancel.")
                 .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop).build()).build()
             startForeground(ID, notification)
             wakeLock = requireNotNull(getSystemService(PowerManager::class.java)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneAgent:BridgeTest")
             wakeLock?.setReferenceCounted(false)
-            wakeLock?.acquire(TEST_WINDOW_MS)
+            wakeLock?.acquire(TEST_WINDOW_MS + if (armed) profile.maxSeconds * 1000L + 60_000L else 0L)
         } catch (_: Exception) {
             BridgeRuntime.update(false, "Could not start foreground receiver."); stopSelf(); return START_NOT_STICKY
         }
         cancelled.set(false)
         if (armed) {
             val serviceArgs = Shizuku.UserServiceArgs(ComponentName(this, AgentCallService::class.java))
-                .daemon(false).processNameSuffix("agent_call").version(8)
+                .daemon(false).processNameSuffix("agent_call").version(9)
             args = serviceArgs
             try { Shizuku.bindUserService(serviceArgs, connection) }
             catch (_: Exception) { armed = false; args = null }
@@ -138,8 +138,8 @@ class BridgeService : Service() {
                                                 .put("max_seconds", profile.maxSeconds))
                                             if (claim.optBoolean("ok")) {
                                                 val seconds = minOf(claim.optInt("max_seconds", CallPolicy.DEFAULT_SECONDS),
-                                                    profile.maxSeconds, ((deadline - SystemClock.elapsedRealtime()) / 1000L).toInt())
-                                                val output = if (seconds < 10) CallResult("failed", "Receiver window is ending; no call made.")
+                                                    profile.maxSeconds)
+                                                val output = if (seconds < CallPolicy.MIN_SECONDS) CallResult("failed", "Invalid duration; no call made.")
                                                     else executeCall(credentials, commandId, client, key, model, profile, number, task, seconds)
                                                 lastResult = "Call ${output.status}: ${output.summary}" +
                                                     (output.diagnostics?.let { "\nDiagnosis: $it" } ?: "")

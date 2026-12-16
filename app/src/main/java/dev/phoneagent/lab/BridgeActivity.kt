@@ -230,7 +230,7 @@ class BridgeActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 ) { Text("Тест підключення (ping)") }
                                 Text(
-                                    "Один AI-дзвінок · сеанс 20 хв · дзвінок до ${profile.maxSeconds} с",
+                                    "Один AI-дзвінок · очікування 20 хв · до ${profile.maxSeconds} с",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant
                                 )
@@ -270,39 +270,39 @@ class BridgeActivity : ComponentActivity() {
                                 }, enabled = !running) { Text("Асистент") }
                             }
 
+                            HorizontalDivider(color = colors.outlineVariant)
+                            Text("Модель розмови", style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = selectedModel == BridgeStorage.MODEL_QUALITY,
+                                    enabled = !running,
+                                    onClick = {
+                                        storage.saveModel(BridgeStorage.MODEL_QUALITY)
+                                        selectedModel = BridgeStorage.MODEL_QUALITY
+                                    },
+                                    label = { Text("GPT 2.1") }
+                                )
+                                FilterChip(
+                                    selected = selectedModel == BridgeStorage.MODEL_ECONOMY,
+                                    enabled = !running,
+                                    onClick = {
+                                        storage.saveModel(BridgeStorage.MODEL_ECONOMY)
+                                        selectedModel = BridgeStorage.MODEL_ECONOMY
+                                    },
+                                    label = { Text("GPT 2.1 mini") }
+                                )
+                            }
+                            Text(
+                                if (selectedModel == BridgeStorage.MODEL_QUALITY)
+                                    "GPT-Realtime-2.1 · вища якість"
+                                else "GPT-Realtime-2.1 mini · менші витрати",
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                            )
+                            if (running) Text(
+                                "Зупини приймач, щоб змінити модель.",
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                            )
                             if (settingsOpen) {
-                                HorizontalDivider(color = colors.outlineVariant)
-                                Text("Модель розмови", style = MaterialTheme.typography.titleSmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = selectedModel == BridgeStorage.MODEL_QUALITY,
-                                        enabled = !running,
-                                        onClick = {
-                                            storage.saveModel(BridgeStorage.MODEL_QUALITY)
-                                            selectedModel = BridgeStorage.MODEL_QUALITY
-                                        },
-                                        label = { Text("Якість") }
-                                    )
-                                    FilterChip(
-                                        selected = selectedModel == BridgeStorage.MODEL_ECONOMY,
-                                        enabled = !running,
-                                        onClick = {
-                                            storage.saveModel(BridgeStorage.MODEL_ECONOMY)
-                                            selectedModel = BridgeStorage.MODEL_ECONOMY
-                                        },
-                                        label = { Text("Економія") }
-                                    )
-                                }
-                                Text(
-                                    if (selectedModel == BridgeStorage.MODEL_QUALITY)
-                                        "GPT-Realtime-2.1 · вища якість"
-                                    else "GPT-Realtime-2.1 mini · менші витрати",
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
-                                )
-                                if (running) Text(
-                                    "Зупини приймач, щоб змінити модель.",
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
-                                )
                                 HorizontalDivider(color = colors.outlineVariant)
 
                                 TextButton(
@@ -411,7 +411,7 @@ class BridgeActivity : ComponentActivity() {
     @Composable
     private fun ProfileDialog() {
         val colors = MaterialTheme.colorScheme
-        val validTime = durationDraft.toIntOrNull()?.let { it in CallPolicy.MIN_SECONDS..CallPolicy.MAX_SECONDS } == true
+        val validTime = durationDraft.toIntOrNull()?.let { it >= CallPolicy.MIN_SECONDS } == true
         AlertDialog(
             onDismissRequest = { editingProfile = false },
             title = { Text("Асистент") },
@@ -466,9 +466,9 @@ class BridgeActivity : ComponentActivity() {
                     HorizontalDivider(color = colors.outlineVariant)
                     OutlinedTextField(
                         value = durationDraft,
-                        onValueChange = { durationDraft = it.filter(Char::isDigit).take(3) },
+                        onValueChange = { durationDraft = it.filter(Char::isDigit) },
                         label = { Text("Макс. час дзвінка, с") }, isError = !validTime,
-                        supportingText = { Text("30–600 с, включно з набором номера") },
+                        supportingText = { Text(if ((durationDraft.toIntOrNull() ?: 0) > 3600) "Realtime: до 60 хв на одну сесію." else "Будь-яка додатна кількість секунд, включно з набором.") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )

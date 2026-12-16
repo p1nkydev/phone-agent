@@ -23,7 +23,7 @@ internal data class AssistantProfile(
         voice = if (voice == "cedar") "cedar" else "marin",
         style = style.trim().take(800),
         consentPrompt = consentPrompt.trim().take(160).ifBlank { DEFAULT_CONSENT_PROMPT },
-        maxSeconds = maxSeconds.coerceIn(CallPolicy.MIN_SECONDS, CallPolicy.MAX_SECONDS)
+        maxSeconds = maxSeconds.coerceAtLeast(CallPolicy.MIN_SECONDS)
     )
 
     /** The user owns the complete opening; there is no mandatory canned sentence. */

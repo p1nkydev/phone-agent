@@ -18,13 +18,13 @@ internal class ConversationGate(private val askConsent: Boolean = true) {
     val canDiscussTask: Boolean get() = !askConsent || consented
 
     fun speechStarted(id: String) {
-        if (id.isNotBlank() && id.length <= 128 && speechStarts.size < 128) {
+        if (id.isNotBlank() && id.length <= 128 && speechStarts.size < 4096) {
             speechStarts.putIfAbsent(id, canDiscussTask && questionPlayed)
         }
     }
 
     fun committed(id: String): Boolean {
-        if (id.isBlank() || id.length > 128 || committed.size >= 128 || id in committed) return false
+        if (id.isBlank() || id.length > 128 || committed.size >= 4096 || id in committed) return false
         // The Realtime server normally supplies started/stopped events before commit.
         // A commit without speech-start is not positive evidence after playback.
         val afterQuestion = speechStarts.remove(id) ?: return false

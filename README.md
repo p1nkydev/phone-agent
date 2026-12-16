@@ -282,3 +282,16 @@ The initial sample remains a transparent AI greeting. No forced phrases or
 extra disclaimers are added; the assistant answers honestly if asked what it
 is. The optional permission question is separately editable and applies only
 when enabled.
+
+## 0.3.8 — visible model selector and owner-defined call timeout
+
+The model selector is visible even when connection settings are collapsed.
+The maximum call duration is any positive whole number of seconds (Android
+Int range), including dialing/ringing. The default remains 120 seconds;
+the app no longer clamps to 600 seconds. The receiver waits at most 20
+minutes for the command, but a claimed call is not cut short by that wait
+window. The Shizuku watchdog uses the selected duration. Realtime provider
+session limits and normal task completion may still end the call sooner;
+the API currently limits one Realtime session to 60 minutes. No session
+rollover is implemented. The bridge accepts the new values while retaining
+compatibility with earlier versions.
