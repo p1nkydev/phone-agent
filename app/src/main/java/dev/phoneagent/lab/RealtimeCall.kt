@@ -62,7 +62,7 @@ internal class RealtimeCall(
         private const val MAX_BUFFER = 8_000 * 2 * 14
         private const val PLAY_DRAIN_MS = 450L
     }
-    private val modelName = model.takeIf { it in setOf(DEFAULT_MODEL, "gpt-realtime-2.1-mini") } ?: DEFAULT_MODEL
+    private val modelName = model.takeIf { it in setOf(DEFAULT_MODEL, "gpt-realtime-2.1-mini", "gpt-realtime-1.5") } ?: DEFAULT_MODEL
     private val socketClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS)

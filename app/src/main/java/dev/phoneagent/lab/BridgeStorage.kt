@@ -93,9 +93,9 @@ internal class BridgeStorage(context: Context) {
         return try { bytes.toString(Charsets.UTF_8) } finally { bytes.fill(0) }
     }
     fun model(): String =
-        if (prefs.getString("realtime_model", null) == MODEL_ECONOMY) MODEL_ECONOMY else MODEL_QUALITY
+        VoiceModel.fromApiName(prefs.getString("realtime_model", null)).apiName
     fun saveModel(value: String) {
-        require(value == MODEL_QUALITY || value == MODEL_ECONOMY)
+        require(VoiceModel.entries.any { it.apiName == value })
         prefs.edit().putString("realtime_model", value).apply()
     }
     fun profile(): AssistantProfile = AssistantProfile(

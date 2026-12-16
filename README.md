@@ -295,3 +295,19 @@ session limits and normal task completion may still end the call sooner;
 the API currently limits one Realtime session to 60 minutes. No session
 rollover is implemented. The bridge accepts the new values while retaining
 compatibility with earlier versions.
+
+## 0.3.9 — restore four-model selection and direct call duration
+
+Restored the voice-model work from branch `fix/patient-turn-taking-v036`:
+GPT-Live-1.1 (experimental, separate full-duplex API), GPT-Realtime-2.1,
+GPT-Realtime-2.1 mini and GPT-Realtime-1.5. Live uses the current documented
+GPT-6-Luna Responses delegation backend for task results and tool handling.
+No automatic paid-model fallback. The owner's complete greeting and optional
+separate permission question remain editable; intro transcript keyword checks
+from the older branch are not restored.
+
+The main screen has a dedicated call card with all four models and an
+editable maximum number of seconds. Any positive Android Int value is
+saved immediately and used for the next armed call. No 1/2/5-minute presets.
+The 20-minute idle command wait and provider session limits are separate.
+Live requires on-device testing with a key that has the necessary model access.

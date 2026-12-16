@@ -81,6 +81,7 @@ private val AgentDark = darkColorScheme(
 
 class BridgeActivity : ComponentActivity() {
     private lateinit var storage: BridgeStorage
+    private var installedVersion = ""
     private var paired by mutableStateOf(false)
     private var code by mutableStateOf("")
     private var message by mutableStateOf("")
@@ -119,6 +120,7 @@ class BridgeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         storage = BridgeStorage(this)
+        installedVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName.orEmpty()
         refreshSetup()
         settingsOpen = !setupComplete()
         pairingOpen = !paired
@@ -141,6 +143,7 @@ class BridgeActivity : ComponentActivity() {
     private fun refreshSetup() {
         selectedModel = storage.model()
         profile = storage.profile()
+        durationDraft = profile.maxSeconds.toString()
         paired = runCatching { storage.credentials() != null }.getOrDefault(false)
         hasApiKey = runCatching { storage.apiKey() != null }.getOrDefault(false)
         shizukuAvailable = shizukuReady()
@@ -152,7 +155,8 @@ class BridgeActivity : ComponentActivity() {
     private fun Screen() {
         val running = BridgeRuntime.running.value
         val runtime = BridgeRuntime.message.value
-        val readyToCall = setupComplete()
+        val validTime = durationDraft.toIntOrNull()?.let { it >= CallPolicy.MIN_SECONDS } == true
+        val readyToCall = setupComplete() && validTime
         val colors = MaterialTheme.colorScheme
         Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
             Box(
@@ -164,10 +168,13 @@ class BridgeActivity : ComponentActivity() {
                         .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        "Phone Agent", style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.SemiBold, color = colors.onBackground
-                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Phone Agent", style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+                        Text(installedVersion, style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant)
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -245,6 +252,59 @@ class BridgeActivity : ComponentActivity() {
                     }
 
                     Surface(shape = RoundedCornerShape(22.dp), color = colors.surface, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Дзвінок", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Модель розмови", style = MaterialTheme.typography.titleSmall)
+                            listOf(
+                                listOf(VoiceModel.LIVE to "GPT Live 1.1", VoiceModel.CLASSIC to "GPT 1.5"),
+                                listOf(VoiceModel.QUALITY to "GPT 2.1", VoiceModel.ECONOMY to "GPT 2.1 mini")
+                            ).forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { (option, label) ->
+                                        FilterChip(
+                                            selected = selectedModel == option.apiName,
+                                            enabled = !running,
+                                            onClick = {
+                                                storage.saveModel(option.apiName)
+                                                selectedModel = option.apiName
+                                            },
+                                            label = { Text(label) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                VoiceModel.fromApiName(selectedModel).description,
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                            )
+                            HorizontalDivider(color = colors.outlineVariant)
+                            OutlinedTextField(
+                                value = durationDraft,
+                                onValueChange = { value ->
+                                    durationDraft = value.filter { it in '0'..'9' }
+                                    val seconds = durationDraft.toIntOrNull()
+                                    if (seconds != null && seconds >= CallPolicy.MIN_SECONDS) {
+                                        profile = profile.copy(maxSeconds = seconds)
+                                        storage.saveProfile(profile)
+                                    }
+                                },
+                                enabled = !running,
+                                label = { Text("Максимальна тривалість, с") },
+                                isError = !validTime,
+                                supportingText = {
+                                    Text(if (!validTime) "Введи додатну кількість секунд."
+                                    else "Наприклад, 900 с = 15 хв. Зберігається автоматично.")
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                            )
+                            if (running) Text("Зупини приймач, щоб змінити параметри дзвінка.",
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                    }
+
+                    Surface(shape = RoundedCornerShape(22.dp), color = colors.surface, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Налаштування", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -260,48 +320,13 @@ class BridgeActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(Modifier.weight(1f)) {
                                     Text(profile.name, style = MaterialTheme.typography.titleSmall)
-                                    Text("Дзвінок до ${profile.maxSeconds} с", style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onSurfaceVariant)
                                 }
                                 TextButton(onClick = {
                                     profileDraft = profile
-                                    durationDraft = profile.maxSeconds.toString()
                                     editingProfile = true
                                 }, enabled = !running) { Text("Асистент") }
                             }
 
-                            HorizontalDivider(color = colors.outlineVariant)
-                            Text("Модель розмови", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = selectedModel == BridgeStorage.MODEL_QUALITY,
-                                    enabled = !running,
-                                    onClick = {
-                                        storage.saveModel(BridgeStorage.MODEL_QUALITY)
-                                        selectedModel = BridgeStorage.MODEL_QUALITY
-                                    },
-                                    label = { Text("GPT 2.1") }
-                                )
-                                FilterChip(
-                                    selected = selectedModel == BridgeStorage.MODEL_ECONOMY,
-                                    enabled = !running,
-                                    onClick = {
-                                        storage.saveModel(BridgeStorage.MODEL_ECONOMY)
-                                        selectedModel = BridgeStorage.MODEL_ECONOMY
-                                    },
-                                    label = { Text("GPT 2.1 mini") }
-                                )
-                            }
-                            Text(
-                                if (selectedModel == BridgeStorage.MODEL_QUALITY)
-                                    "GPT-Realtime-2.1 · вища якість"
-                                else "GPT-Realtime-2.1 mini · менші витрати",
-                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
-                            )
-                            if (running) Text(
-                                "Зупини приймач, щоб змінити модель.",
-                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
-                            )
                             if (settingsOpen) {
                                 HorizontalDivider(color = colors.outlineVariant)
 
@@ -411,7 +436,6 @@ class BridgeActivity : ComponentActivity() {
     @Composable
     private fun ProfileDialog() {
         val colors = MaterialTheme.colorScheme
-        val validTime = durationDraft.toIntOrNull()?.let { it >= CallPolicy.MIN_SECONDS } == true
         AlertDialog(
             onDismissRequest = { editingProfile = false },
             title = { Text("Асистент") },
@@ -463,28 +487,12 @@ class BridgeActivity : ComponentActivity() {
                         singleLine = false, minLines = 1, maxLines = 3, modifier = Modifier.fillMaxWidth(),
                         isError = profileDraft.consentPrompt.isBlank(), shape = RoundedCornerShape(12.dp)
                     )
-                    HorizontalDivider(color = colors.outlineVariant)
-                    OutlinedTextField(
-                        value = durationDraft,
-                        onValueChange = { durationDraft = it.filter(Char::isDigit) },
-                        label = { Text("Макс. час дзвінка, с") }, isError = !validTime,
-                        supportingText = { Text(if ((durationDraft.toIntOrNull() ?: 0) > 3600) "Realtime: до 60 хв на одну сесію." else "Будь-яка додатна кількість секунд, включно з набором.") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(60, 120, 300).forEach { seconds ->
-                            FilterChip(selected = durationDraft.toIntOrNull() == seconds,
-                                onClick = { durationDraft = seconds.toString() },
-                                label = { Text("${seconds / 60} хв") })
-                        }
-                    }
                 }
             },
             confirmButton = {
-                Button(enabled = validTime && profileDraft.name.isNotBlank() &&
+                Button(enabled = profileDraft.name.isNotBlank() &&
                     (!profileDraft.askConsent || profileDraft.consentPrompt.isNotBlank()), onClick = {
-                    profile = profileDraft.copy(maxSeconds = durationDraft.toInt()).normalized()
+                    profile = profileDraft.copy(maxSeconds = profile.maxSeconds).normalized()
                     storage.saveProfile(profile)
                     editingProfile = false
                     message = "Налаштування асистента збережено."
