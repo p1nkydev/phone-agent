@@ -102,14 +102,17 @@ internal class BridgeStorage(context: Context) {
         name = prefs.getString("assistant_name", null) ?: AssistantProfile().name,
         voice = prefs.getString("assistant_voice", null) ?: AssistantProfile().voice,
         style = prefs.getString("assistant_style", null) ?: AssistantProfile().style,
-        opening = prefs.getString("assistant_opening", null).orEmpty(),
+        opening = prefs.getString("assistant_intro_v2", null)
+            ?: AssistantProfile.migrateOpening(prefs.getString("assistant_opening", null)),
+        consentPrompt = prefs.getString("assistant_consent_prompt", null) ?: AssistantProfile.DEFAULT_CONSENT_PROMPT,
         askConsent = prefs.getBoolean("assistant_ask_consent", true),
         maxSeconds = prefs.getInt("assistant_max_seconds", CallPolicy.DEFAULT_SECONDS)
     ).normalized()
     fun saveProfile(profile: AssistantProfile) {
         val p = profile.normalized()
         prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", p.voice)
-            .putString("assistant_style", p.style).putString("assistant_opening", p.opening)
+            .putString("assistant_style", p.style).putString("assistant_intro_v2", p.opening)
+            .putString("assistant_consent_prompt", p.consentPrompt)
             .putBoolean("assistant_ask_consent", p.askConsent)
             .putInt("assistant_max_seconds", p.maxSeconds).apply()
     }

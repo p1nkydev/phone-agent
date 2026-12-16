@@ -437,11 +437,15 @@ class BridgeActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )
                     OutlinedTextField(
-                        value = profileDraft.opening, onValueChange = { profileDraft = profileDraft.copy(opening = it.take(250)) },
-                        label = { Text("Додаткова вступна фраза") }, placeholder = { Text("Кирило попросив набрати тебе…") },
-                        minLines = 2, maxLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                        value = profileDraft.opening, onValueChange = { profileDraft = profileDraft.copy(opening = it.take(400)) },
+                        label = { Text("Повний текст привітання") },
+                        placeholder = { Text("Привіт! Я AI-помічник Кирила.") },
+                        isError = !profileDraft.validOpening(),
+                        supportingText = { Text(if (profileDraft.validOpening()) "{name} — підставить ім’я асистента." else "Вкажи, що телефонує AI або ШІ.") },
+                        minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )
-                    Text(profileDraft.disclosure(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    if (profileDraft.validOpening() && profileDraft.opening.contains("{name}"))
+                        Text(profileDraft.intro(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -453,6 +457,13 @@ class BridgeActivity : ComponentActivity() {
                         Switch(checked = profileDraft.askConsent,
                             onCheckedChange = { profileDraft = profileDraft.copy(askConsent = it) })
                     }
+                    if (profileDraft.askConsent) OutlinedTextField(
+                        value = profileDraft.consentPrompt,
+                        onValueChange = { profileDraft = profileDraft.copy(consentPrompt = it.take(160)) },
+                        label = { Text("Запит на згоду") },
+                        singleLine = false, minLines = 1, maxLines = 3, modifier = Modifier.fillMaxWidth(),
+                        isError = profileDraft.consentPrompt.isBlank(), shape = RoundedCornerShape(12.dp)
+                    )
                     HorizontalDivider(color = colors.outlineVariant)
                     OutlinedTextField(
                         value = durationDraft,
@@ -472,7 +483,8 @@ class BridgeActivity : ComponentActivity() {
                 }
             },
             confirmButton = {
-                Button(enabled = validTime && profileDraft.name.isNotBlank(), onClick = {
+                Button(enabled = validTime && profileDraft.name.isNotBlank() && profileDraft.validOpening() &&
+                    (!profileDraft.askConsent || profileDraft.consentPrompt.isNotBlank()), onClick = {
                     profile = profileDraft.copy(maxSeconds = durationDraft.toInt()).normalized()
                     storage.saveProfile(profile)
                     editingProfile = false

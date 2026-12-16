@@ -262,3 +262,15 @@ snapshots the settings when arming the receiver and passes the chosen
 limit to the bridge, which validates it and tracks the corresponding
 completion deadline. An older bridge can still impose its original
 120-second ceiling. Shizuku's UserService revision is bumped to 8.
+
+## 0.3.6 — owner-authored complete introduction
+
+The **Повний текст привітання** field is now the entire opening, not extra words
+after a fixed disclaimer. It must identify the speaker as AI in any natural
+wording, and may use the optional `{name}` placeholder. No boilerplate is
+automatically appended. The permission question has its own editable text
+when enabled. For previously agreeing contacts with that mode disabled, the
+model delivers the user-written introduction and the first task question
+in a single spoken turn. Existing optional openings migrate without loss;
+the model is instructed to speak the exact text, although generated audio can
+still vary and must be verified by a real call.
