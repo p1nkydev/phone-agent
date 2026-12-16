@@ -46,6 +46,11 @@ internal class ConversationGate(private val askConsent: Boolean = true) {
         return true
     }
 
+    fun resetForTransfer() {
+        speechStarts.clear(); committed.clear(); consentAt = null
+        clearQuestionPlayed()
+    }
+
     fun clearQuestionPlayed() {
         questionPlayed = false
         taskReplies = 0
@@ -76,3 +81,4 @@ internal class ConversationGate(private val askConsent: Boolean = true) {
         return generic.none { normalized == it }
     }
 }
+
