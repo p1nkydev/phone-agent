@@ -14,7 +14,6 @@ class AssistantProfileTest {
     @Test fun customIntroductionDoesNotHaveCannedWords() {
         val opening = "Привіт, я AI-помічник Кирила!"
         val profile = AssistantProfile(opening=opening, askConsent=false)
-        assertTrue(profile.validOpening())
         assertEquals(opening, profile.disclosure())
         assertEquals("Привіт, я AI-помічник Кирила! Можемо поговорити?",
             profile.copy(askConsent=true).disclosure())
@@ -23,13 +22,14 @@ class AssistantProfileTest {
         assertEquals("Привіт! Я Аліса, AI-помічник Кирила.", AssistantProfile(name="Аліса").intro())
     }
 
-    @Test fun disclosureWordingCanBeNatural() {
-        listOf("AI-помічник", "ШІ асистент", "ей-ай помічниця", "штучний інтелект").forEach {
-            assertTrue(it, AssistantProfile.identifiesAi(it))
-        }
-        assertFalse(AssistantProfile(opening="Привіт, це Кирило.").validOpening())
+    @Test fun arbitraryOpeningIsNotValidatedOrRewritten() {
+        val text = "  Привіт, це Мія, помічниця Кирила.  "
+        assertEquals(text, AssistantProfile(opening=text, askConsent=false).disclosure())
+        assertEquals("", AssistantProfile(opening="", askConsent=false).disclosure())
+        assertEquals("Можемо поговорити?", AssistantProfile(opening="", askConsent=true).disclosure())
+        val long = "Привіт! ".repeat(100)
+        assertEquals(long, AssistantProfile(opening=long, askConsent=false).disclosure())
         assertEquals(AssistantProfile.DEFAULT_OPENING, AssistantProfile.migrateOpening(""))
-        assertEquals("Привіт, я AI-помічник Кирила.", AssistantProfile.migrateOpening("Привіт, я AI-помічник Кирила."))
-        assertTrue(AssistantProfile.migrateOpening("Маю коротке питання.").endsWith("Маю коротке питання."))
+        assertEquals("Маю коротке питання.", AssistantProfile.migrateOpening("Маю коротке питання."))
     }
 }

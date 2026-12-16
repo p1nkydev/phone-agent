@@ -266,11 +266,19 @@ completion deadline. An older bridge can still impose its original
 ## 0.3.6 — owner-authored complete introduction
 
 The **Повний текст привітання** field is now the entire opening, not extra words
-after a fixed disclaimer. It must identify the speaker as AI in any natural
-wording, and may use the optional `{name}` placeholder. No boilerplate is
+after a fixed disclaimer. It may use the optional `{name}` placeholder. No boilerplate is
 automatically appended. The permission question has its own editable text
 when enabled. For previously agreeing contacts with that mode disabled, the
 model delivers the user-written introduction and the first task question
 in a single spoken turn. Existing optional openings migrate without loss;
 the model is instructed to speak the exact text, although generated audio can
 still vary and must be verified by a real call.
+
+## 0.3.7 — unrestricted greeting text
+The greeting is stored verbatim with no keyword, length, or transcript
+content checks and can be empty. Technical checks for successful audio
+playback and independent task-result safeguards remain.
+The initial sample remains a transparent AI greeting. No forced phrases or
+extra disclaimers are added; the assistant answers honestly if asked what it
+is. The optional permission question is separately editable and applies only
+when enabled.

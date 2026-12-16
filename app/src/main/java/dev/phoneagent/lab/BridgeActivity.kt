@@ -396,8 +396,8 @@ class BridgeActivity : ComponentActivity() {
             title = { Text("Дозволити один AI-дзвінок?") },
             text = {
                 Text("Приймач протягом 20 хвилин очікуватиме на один явно запитаний дзвінок з української SIM. ${profile.name} може розмовляти до ${profile.maxSeconds} с (включно з набором). Можливі витрати оператора й OpenAI API. " +
-                    if (profile.askConsent) "Співрозмовник почує представлення ШІ та запит на згоду."
-                    else "Без повторного запиту на згоду: використовуй лише для людей, які вже погодилися на AI-дзвінки. Асистент все одно повідомить, що він ШІ.")
+                    if (profile.askConsent) "Асистент використає твій вступ і запит на згоду."
+                    else "Без повторного запиту на згоду: використовуй лише для людей, які вже погодилися на AI-дзвінки.")
             },
             confirmButton = {
                 Button(onClick = { confirmArm = false; requestStart(true) }) { Text("Увімкнути") }
@@ -437,14 +437,13 @@ class BridgeActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )
                     OutlinedTextField(
-                        value = profileDraft.opening, onValueChange = { profileDraft = profileDraft.copy(opening = it.take(400)) },
+                        value = profileDraft.opening, onValueChange = { profileDraft = profileDraft.copy(opening = it) },
                         label = { Text("Повний текст привітання") },
                         placeholder = { Text("Привіт! Я AI-помічник Кирила.") },
-                        isError = !profileDraft.validOpening(),
-                        supportingText = { Text(if (profileDraft.validOpening()) "{name} — підставить ім’я асистента." else "Вкажи, що телефонує AI або ШІ.") },
+                        supportingText = { Text("{name} — підставить ім’я асистента. Можна залишити порожнім.") },
                         minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                     )
-                    if (profileDraft.validOpening() && profileDraft.opening.contains("{name}"))
+                    if (profileDraft.opening.contains("{name}"))
                         Text(profileDraft.intro(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -483,7 +482,7 @@ class BridgeActivity : ComponentActivity() {
                 }
             },
             confirmButton = {
-                Button(enabled = validTime && profileDraft.name.isNotBlank() && profileDraft.validOpening() &&
+                Button(enabled = validTime && profileDraft.name.isNotBlank() &&
                     (!profileDraft.askConsent || profileDraft.consentPrompt.isNotBlank()), onClick = {
                     profile = profileDraft.copy(maxSeconds = durationDraft.toInt()).normalized()
                     storage.saveProfile(profile)
