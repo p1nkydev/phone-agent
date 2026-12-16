@@ -26,11 +26,50 @@ jobs:
           packages: ''
       - name: Install Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Restore persistent debug keystore
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_B64: ${{ secrets.PHONE_AGENT_DEBUG_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo "::error::Missing PHONE_AGENT_DEBUG_KEYSTORE_BASE64; configure once before publishing an APK."
+            exit 1
+          fi
+          umask 077
+          keystore="$RUNNER_TEMP/phone-agent-debug.p12"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
+          keytool -list -keystore "$keystore" -storepass android -alias androiddebugkey >/dev/null
+          echo "PHONE_AGENT_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+      - name: Create disposable signing key for CI tests
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore="$RUNNER_TEMP/phone-agent-debug.p12"
+          keytool -genkeypair -storetype PKCS12 -keystore "$keystore" -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Disposable CI test key"
+          echo "PHONE_AGENT_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
       - name: Test and assemble
         run: ./gradlew --no-daemon :shell-runtime:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(keytool -exportcert -keystore "$PHONE_AGENT_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          actual="$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          [[ -n "$actual" && "$actual" == "$expected" ]] || { echo "::error::APK signing certificate mismatch"; exit 1; }
+          echo "Signing certificate SHA-256: $actual"
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           name: phone-agent-lab-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/phone-agent-debug.p12"

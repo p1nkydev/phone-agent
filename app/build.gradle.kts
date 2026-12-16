@@ -10,8 +10,8 @@ android {
         applicationId = "dev.phoneagent.lab"
         minSdk = 33
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.4.1"
+        versionCode = 16
+        versionName = "0.4.2"
     }
     buildFeatures {
         compose = true
@@ -25,6 +25,16 @@ android {
         resources {
             merges += setOf("META-INF/LICENSE*", "META-INF/NOTICE*")
             excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        }
+    }
+    // CI supplies the persistent keystore from outside the checkout.
+    signingConfigs.getByName("debug") {
+        val persistentKeystore = providers.environmentVariable("PHONE_AGENT_DEBUG_KEYSTORE").orNull
+        if (persistentKeystore != null) {
+            storeFile = file(persistentKeystore)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
     buildTypes {
