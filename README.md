@@ -350,3 +350,27 @@ speech item is pending, and a separate spoken farewell after the
 verified outcome tool. The call deadline still bounds both conversation
 and farewell. User-authored greeting and arbitrary positive call duration
 remain unchanged. See shell-runtime/THIRD_PARTY.md for dependencies.
+
+
+## Persistent debug signing (v0.4.2 onward)
+
+Main-branch APKs use one persistent debug signing certificate. GitHub Actions
+restores the keystore from the encrypted repository secret `PHONE_AGENT_DEBUG_KEYSTORE_BASE64`,
+verifies the APK certificate, and removes the restored file. PR builds compile and
+test without publishing an installable APK.
+
+One-time setup (on a trusted computer with JDK 17 and GitHub CLI):
+
+```sh
+gh auth login
+bash scripts/setup-debug-signing.sh
+```
+
+The setup script creates a private local PKCS12 keystore and stores it in the
+repository secret; it refuses to overwrite an existing secret. Retain a secure
+backup of the file it reports. The standard debug keystore password is **not**
+a security boundary; the private key must remain private. Never commit it.
+Existing APKs signed with a previous ephemeral CI key require one final reinstall.
+Subsequent main APKs can be upgraded in place as long as the signing key and
+application ID remain unchanged. For local builds with the same certificate, set
+`PHONE_AGENT_DEBUG_KEYSTORE` to the absolute path to the retained keystore.
