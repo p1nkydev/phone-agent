@@ -20,6 +20,7 @@ import android.telephony.TelephonyManager
 import androidx.compose.runtime.mutableStateOf
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
+import dev.phoneagent.shellruntime.ShellRuntime
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -42,6 +43,7 @@ class BridgeService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(Looper.getMainLooper())
     private var args: Shizuku.UserServiceArgs? = null
+    private var usingEmbedded = false
     private val owner = Binder()
     @Volatile private var remote: IAgentCall? = null
     @Volatile private var armed = false
@@ -72,7 +74,9 @@ class BridgeService : Service() {
         val key = if (intent?.getBooleanExtra(ENABLE_CALLS, false) == true) runCatching { storage.apiKey() }.getOrNull() else null
         val model = storage.model()
         val profile = storage.profile()
-        armed = key != null && shizukuReady()
+        val embedded = ShellRuntime.binder()
+        usingEmbedded = embedded != null
+        armed = key != null && (usingEmbedded || shizukuReady())
         try {
             val nm = requireNotNull(getSystemService(NotificationManager::class.java))
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Phone Agent foreground receiver", NotificationManager.IMPORTANCE_LOW))
@@ -90,7 +94,9 @@ class BridgeService : Service() {
             BridgeRuntime.update(false, "Could not start foreground receiver."); stopSelf(); return START_NOT_STICKY
         }
         cancelled.set(false)
-        if (armed) {
+        if (armed && usingEmbedded) {
+            remote = IAgentCall.Stub.asInterface(embedded)
+        } else if (armed) {
             val serviceArgs = Shizuku.UserServiceArgs(ComponentName(this, AgentCallService::class.java))
                 .daemon(false).processNameSuffix("agent_call").version(9)
             args = serviceArgs
@@ -108,10 +114,11 @@ class BridgeService : Service() {
                     try {
                         val locked = requireNotNull(getSystemService(KeyguardManager::class.java)).isDeviceLocked
                         val client = remote
-                        val readiness = if (armed && key != null && client != null && shizukuReady() &&
+                        val backendReady = if (usingEmbedded) client?.asBinder()?.isBinderAlive == true else shizukuReady()
+                        val readiness = if (armed && key != null && client != null && backendReady &&
                             deadline - SystemClock.elapsedRealtime() >= 15_000L)
-                            runCatching { client.preflight() }.getOrDefault("shizuku_unavailable")
-                        else if (armed) "waiting_for_shizuku" else "not_armed"
+                            runCatching { client.preflight() }.getOrDefault("shell_unavailable")
+                        else if (armed) "waiting_for_shell" else "not_armed"
                         val callReady = readiness == "ready"
                         val result = request(credentials, JSONObject().put("action", "poll").put("locked", locked)
                             .put("call_ready", callReady))
@@ -160,7 +167,7 @@ class BridgeService : Service() {
                             }
                         }
                         BridgeRuntime.update(true, "Online • ${if (locked) "locked" else "unlocked"}\n" +
-                            (if (armed) "Call readiness: $readiness" else "Calls not armed; restart to arm another call.") +
+                            (if (armed) "Call readiness: $readiness (${if (usingEmbedded) "embedded shell" else "Shizuku"})" else "Calls not armed; restart to arm another call.") +
                             "\n${lastResult.ifEmpty { "Waiting for a command." }}")
                     } catch (_: UnpairedException) { done = "Pairing revoked or invalid. Pair again."; break }
                     catch (_: Exception) { failures++; BridgeRuntime.update(true, "Bridge not reachable (attempt $failures). Retrying…") }

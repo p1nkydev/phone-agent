@@ -10,8 +10,8 @@ android {
         applicationId = "dev.phoneagent.lab"
         minSdk = 33
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.3.9"
+        versionCode = 14
+        versionName = "0.4.0"
     }
     buildFeatures {
         compose = true
@@ -20,6 +20,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging {
+        resources {
+            merges += setOf("META-INF/LICENSE*", "META-INF/NOTICE*")
+            excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        }
     }
     buildTypes {
         release {
@@ -31,6 +37,7 @@ kotlin {
     jvmToolchain(17)
 }
 dependencies {
+    implementation(project(":shell-runtime"))
     implementation(platform("androidx.compose:compose-bom:2025.03.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")

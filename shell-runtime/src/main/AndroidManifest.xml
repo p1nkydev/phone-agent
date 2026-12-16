@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Shell can publish only an authenticated, one-shot Binder handoff. -->
+        <provider
+            android:name="dev.phoneagent.shellruntime.ShellHandoffProvider"
+            android:authorities="${applicationId}.shell_runtime"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <receiver
+            android:name="dev.phoneagent.shellruntime.PairReplyReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

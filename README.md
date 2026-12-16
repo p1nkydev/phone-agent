@@ -311,3 +311,42 @@ editable maximum number of seconds. Any positive Android Int value is
 saved immediately and used for the next armed call. No 1/2/5-minute presets.
 The 20-minute idle command wait and provider session limits are separate.
 Live requires on-device testing with a key that has the necessary model access.
+
+## 0.4.0 — experimental embedded local shell runtime
+
+The new `:shell-runtime` module uses LibADB Android's Wireless Debugging
+pairing and a fixed localhost-only bootstrap. The app's existing
+`AgentCallService` is started as UID 2000 using `app_process`. An exported
+provider accepts only shell UID 2000 with a random one-time, expiring
+nonce, the expected Binder descriptor and an idle local launch. There is
+no generic shell-command API or network-accessible command endpoint.
+The Android Keystore encrypts the ADB RSA private key at rest. ADB disconnects
+after launch; shell lifetime is bound to the companion app process.
+No automatic boot start or bypass of Android pairing is implemented.
+The existing Shizuku route remains an explicit fallback for testing, chosen
+only if no embedded Binder is available when the receiver is armed.
+
+To test on the primary Android user:
+1. In Phone Agent, open **Вбудований shell → Налаштувати**. Enable Android
+   Developer options / Wireless debugging, then use **Сполучити через
+   сповіщення**. In the Android pairing dialog enter its port and 6-digit
+   code separated by a space in the notification reply. Manual fields
+   are also available (e.g., with split-screen). Do not send pairing codes
+   to ChatGPT or the private bridge.
+2. Return to Wireless debugging's main page and enter the different
+   connection port in Phone Agent. Tap **Запустити shell**.
+3. After UID 2000 is shown, tap **Перевірити телефонний доступ**. If
+   preflight is ready, stop/uninstall external Shizuku for the test and
+   arm one call. The receiver identifies its selected backend; no
+   backend switching during a call. Disable Wireless debugging after
+   successful handoff if the shell remains alive.
+4. After reboot repeat the launch (normally not the system pairing);
+   the connection port can change. Stop the embedded shell explicitly
+   from its card. Device-side Android 17 validation is required.
+
+Realtime also restores the old patient turn-taking branch: 1800 ms
+server VAD silence, 350 ms post-commit grace, no new response while a
+speech item is pending, and a separate spoken farewell after the
+verified outcome tool. The call deadline still bounds both conversation
+and farewell. User-authored greeting and arbitrary positive call duration
+remain unchanged. See shell-runtime/THIRD_PARTY.md for dependencies.

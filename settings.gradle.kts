@@ -14,7 +14,11 @@ dependencyResolutionManagement {
         mavenCentral()
         // Alternate official Maven Central HTTPS endpoint (Sonatype).
         maven { url = uri("https://repo1.maven.org/maven2/") }
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeGroupByRegex("com\\.github\\.MuntashirAkon.*") }
+        }
     }
 }
 rootProject.name = "PhoneAgentLab"
-include(":app")
+include(":app", ":shell-runtime")

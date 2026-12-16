@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -59,6 +60,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import rikka.shizuku.Shizuku
+import dev.phoneagent.shellruntime.ShellRuntime
+import dev.phoneagent.shellruntime.PairReplyReceiver
 
 private val AgentLight = lightColorScheme(
     primary = Color(0xFF086B58), onPrimary = Color.White,
@@ -93,6 +96,11 @@ class BridgeActivity : ComponentActivity() {
     private var profileDraft by mutableStateOf(AssistantProfile())
     private var durationDraft by mutableStateOf("120")
     private var shizukuAvailable by mutableStateOf(false)
+    private var shellDialog by mutableStateOf(false)
+    private var pairPort by mutableStateOf("")
+    private var pairCode by mutableStateOf("")
+    private var connectPort by mutableStateOf("")
+    private var shellTesting by mutableStateOf(false)
     private var settingsOpen by mutableStateOf(false)
     private var pairingOpen by mutableStateOf(false)
     private var keyOpen by mutableStateOf(false)
@@ -116,10 +124,15 @@ class BridgeActivity : ComponentActivity() {
         else { pendingArm = false; message = "Дозволь сповіщення для керування фоновим приймачем." }
     }
 
+    private val pairNotificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showPairNotification() else message = "Дозволь сповіщення або введи порт і код вручну."
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         storage = BridgeStorage(this)
+        ShellRuntime.initialize(this)
         installedVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName.orEmpty()
         refreshSetup()
         settingsOpen = !setupComplete()
@@ -137,7 +150,7 @@ class BridgeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::storage.isInitialized) refreshSetup()
+        if (::storage.isInitialized) { ShellRuntime.initialize(this); refreshSetup() }
     }
 
     private fun refreshSetup() {
@@ -149,12 +162,13 @@ class BridgeActivity : ComponentActivity() {
         shizukuAvailable = shizukuReady()
     }
 
-    private fun setupComplete() = paired && hasApiKey && shizukuAvailable
+    private fun setupComplete() = paired && hasApiKey && (ShellRuntime.binder() != null || shizukuAvailable)
 
     @Composable
     private fun Screen() {
         val running = BridgeRuntime.running.value
         val runtime = BridgeRuntime.message.value
+        val embeddedState by ShellRuntime.state.collectAsState()
         val validTime = durationDraft.toIntOrNull()?.let { it >= CallPolicy.MIN_SECONDS } == true
         val readyToCall = setupComplete() && validTime
         val colors = MaterialTheme.colorScheme
@@ -314,7 +328,19 @@ class BridgeActivity : ComponentActivity() {
                             }
                             StatusRow("ChatGPT", paired, if (paired) "Підключено" else "Не підключено")
                             StatusRow("OpenAI API", hasApiKey, if (hasApiKey) "Ключ збережено" else "Потрібен ключ")
-                            StatusRow("Shizuku", shizukuAvailable, if (shizukuAvailable) "Доступ надано" else "Потрібен доступ")
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Вбудований shell", style = MaterialTheme.typography.bodyMedium)
+                                    Text(if (embeddedState.running) "Активний · UID 2000"
+                                        else if (embeddedState.paired) "Сполучено" else "Не налаштовано",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { shellDialog = true }, enabled = !running) {
+                                    Text(if (embeddedState.running) "Керувати" else "Налаштувати")
+                                }
+                            }
+                            StatusRow("Shizuku (резерв)", shizukuAvailable, if (shizukuAvailable) "Доступ надано" else "Не підключено")
 
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween) {
@@ -416,6 +442,7 @@ class BridgeActivity : ComponentActivity() {
         }
 
         if (editingProfile) ProfileDialog()
+        if (shellDialog) ShellDialog(embeddedState, running)
         if (confirmArm) AlertDialog(
             onDismissRequest = { confirmArm = false },
             title = { Text("Дозволити один AI-дзвінок?") },
@@ -430,6 +457,85 @@ class BridgeActivity : ComponentActivity() {
             dismissButton = {
                 TextButton(onClick = { confirmArm = false }) { Text("Скасувати") }
             }
+        )
+    }
+
+    private fun showPairNotification() {
+        runCatching {
+            PairReplyReceiver.show(this)
+            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        }.onFailure { message = "Не вдалося відкрити сповіщення. Скористайся ручним сполученням." }
+    }
+
+    @Composable
+    private fun ShellDialog(state: ShellRuntime.State, running: Boolean) {
+        val colors = MaterialTheme.colorScheme
+        val disabled = state.busy || running || shellTesting
+        val pairPortValue = pairPort.toIntOrNull() ?: 0
+        val connectPortValue = connectPort.toIntOrNull() ?: 0
+        AlertDialog(
+            onDismissRequest = { shellDialog = false; pairCode = "" },
+            title = { Text("Вбудований shell") },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(shape = RoundedCornerShape(12.dp),
+                        color = if (state.running) colors.primaryContainer else colors.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(state.message, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium,
+                            color = if (state.running) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                    }
+                    if (!state.running) {
+                        Text("1. Сполучення", style = MaterialTheme.typography.titleSmall)
+                        Text("У параметрах розробника увімкни Wireless debugging. Сполучення зазвичай потрібне один раз.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(
+                            onClick = {
+                                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                                    pairNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                else showPairNotification()
+                            }, enabled = !disabled, modifier = Modifier.fillMaxWidth()
+                        ) { Text("Сполучити через сповіщення") }
+                        Text("У системному діалозі «Сполучити пристрій за кодом» введи в нашому сповіщенні порт і 6 цифр коду через пробіл.",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = pairPort, onValueChange = { pairPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Порт") }, modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = !disabled)
+                            OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+                                label = { Text("Код") }, modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = !disabled)
+                        }
+                        TextButton(onClick = {
+                            ShellRuntime.pair(this@BridgeActivity, pairPortValue, pairCode)
+                            pairCode = ""
+                        }, enabled = !disabled && pairPortValue in 1024..65535 && pairCode.length == 6) { Text("Сполучити вручну") }
+                        HorizontalDivider(color = colors.outlineVariant)
+                        Text("2. Запуск", style = MaterialTheme.typography.titleSmall)
+                        Text("Повернись на головний екран Wireless debugging. Візьми порт із «IP-адреса та порт» (це інший порт).",
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(value = connectPort, onValueChange = { connectPort = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Порт підключення") }, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = !disabled)
+                        Button(onClick = { ShellRuntime.start(this@BridgeActivity, connectPortValue) },
+                            enabled = !disabled && state.paired && connectPortValue in 1024..65535,
+                            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text("Запустити shell") }
+                    } else {
+                        Text("Shell-процес запущено з UID 2000. Можна вимкнути Wireless debugging і залишити Phone Agent.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            val binder = ShellRuntime.binder() ?: return@OutlinedButton
+                            shellTesting = true
+                            Thread({
+                                val result = runCatching { IAgentCall.Stub.asInterface(binder).preflight() }
+                                    .getOrElse { it.javaClass.simpleName }
+                                runOnUiThread { shellTesting = false; message = "Embedded call readiness: $result"; shellDialog = false }
+                            }, "phone-agent-embedded-preflight").start()
+                        }, enabled = !disabled, modifier = Modifier.fillMaxWidth()) { Text("Перевірити телефонний доступ") }
+                        OutlinedButton(onClick = { ShellRuntime.stop { IAgentCall.Stub.asInterface(it).destroy() } },
+                            enabled = !disabled, modifier = Modifier.fillMaxWidth()) { Text("Зупинити shell") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { shellDialog = false; pairCode = "" }) { Text("Готово") } }
         )
     }
 
@@ -559,7 +665,7 @@ class BridgeActivity : ComponentActivity() {
         refreshSetup()
         if (!paired || (arm && !setupComplete())) {
             settingsOpen = true
-            message = "Заверши підключення ChatGPT, ключа API та Shizuku."
+            message = "Заверши підключення ChatGPT, ключа API та shell-доступу."
             return
         }
         pendingArm = arm

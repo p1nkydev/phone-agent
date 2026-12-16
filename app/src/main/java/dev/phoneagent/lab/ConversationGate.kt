@@ -14,6 +14,7 @@ internal class ConversationGate(private val askConsent: Boolean = true) {
     var taskReplies = 0
         private set
     val peerTurns: Int get() = committed.size
+    val hasPendingSpeech: Boolean get() = speechStarts.isNotEmpty()
     val consented: Boolean get() = consentAt != null
     val canDiscussTask: Boolean get() = !askConsent || consented
 
