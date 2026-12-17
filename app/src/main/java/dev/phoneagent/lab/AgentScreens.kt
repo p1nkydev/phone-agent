@@ -83,13 +83,6 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                     HorizontalDivider()
                                     StatusLine("Телефон", shell.running, if (shell.running) "Готовий" else "Потрібен доступ") { page = Page.PHONE }
                                 }
-                                receiver.lastResult?.let {
-                                    Panel {
-                                        Text("Останній результат", style = MaterialTheme.typography.titleSmall)
-                                        Text(it.summary)
-                                        TextButton(onClick = { vm.refresh(); page = Page.HISTORY }) { Text("Відкрити історію") }
-                                    }
-                                }
                             }
                             Page.SETTINGS -> {
                                 Panel {
