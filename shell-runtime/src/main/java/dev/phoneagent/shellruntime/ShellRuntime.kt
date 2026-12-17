@@ -56,7 +56,7 @@ object ShellRuntime {
                 try {
                     check(adb.pair(LaunchProtocol.HOST, port, code))
                     check(LocalAdbIdentity.recordPaired(app))
-                    mutableState.update { it.copy(paired = true, message = "Сполучено. Введи порт підключення.") }
+                    mutableState.update { it.copy(paired = true, message = "Сполучено. Запусти доступ до телефону.") }
                 } finally { runCatching { adb.disconnect() } }
             } catch (e: Throwable) {
                 mutableState.update { it.copy(message = "Не вдалося сполучити: ${errorKind(e)}. Перевір порт і код.") }
@@ -72,7 +72,13 @@ object ShellRuntime {
             mutableState.update { it.copy(message = "Введи порт підключення з Wireless debugging.") }
             return
         }
-        if (binder() != null || !begin("Запуск shell через локальний ADB…")) return
+        startWithPort(context) { port }
+    }
+
+    fun startAuto(context: Context) = startWithPort(context) { LocalAdbDiscovery.port(context.applicationContext) }
+
+    private fun startWithPort(context: Context, resolvePort: () -> Int) {
+        if (binder() != null || !begin("Запуск доступу до телефону…")) return
         val app = context.applicationContext
         Thread({
             var request: Pending? = null
@@ -80,6 +86,7 @@ object ShellRuntime {
                 check(LocalAdbIdentity.paired(app)) { "Not paired" }
                 check(app.packageName == LaunchProtocol.APP)
                 check(android.os.Process.myUid() / 100000 == 0) { "Primary user only" }
+                val port = resolvePort()
                 val adb = LocalAdbIdentity(app, create = false)
                 try {
                     check(adb.connect(LaunchProtocol.HOST, port)) { "ADB connection failed" }
@@ -103,7 +110,7 @@ object ShellRuntime {
             } catch (e: Throwable) {
                 mutableState.update { it.copy(running = binder() != null, message =
                     if (binder() != null) "Shell активний (UID 2000)."
-                    else "Не вдалося запустити shell: ${errorKind(e)}. Перевір Wireless debugging.") }
+                    else "Не вдалося запустити shell: ${errorKind(e)}. Перевір Wireless debugging або введи порт вручну.") }
             } finally {
                 synchronized(lock) { if (pending === request) pending = null }
                 mutableState.update { it.copy(busy = false) }
@@ -156,3 +163,4 @@ object ShellRuntime {
         if (e is IllegalStateException && e.message == "Binder handoff timeout") "binder_timeout"
         else e.javaClass.simpleName.take(60)
 }
+

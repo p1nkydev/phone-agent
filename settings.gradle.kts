@@ -21,4 +21,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PhoneAgentLab"
-include(":app", ":shell-runtime")
+include(":app", ":domain", ":data", ":telephony", ":voice", ":shell-runtime", ":diagnostics")
+

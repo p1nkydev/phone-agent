@@ -1,4 +1,71 @@
-# Phone Agent Lab (v0.1)
+# Phone Agent 0.5.0
+
+Android companion for a private ChatGPT bridge and SIM calls using the embedded
+local ADB runtime. No separate Shizuku app, desktop or root is needed.
+The embedded runtime, actual two-way telephone audio and automatic port detection
+require physical-device validation on each supported Android version.
+
+## Quick start
+
+1. Install the signed debug artifact from the Android debug build workflow. Existing
+   installations using the same signing certificate can update in place.
+2. Open **Налаштування → Підключення** and pair the private ChatGPT Bridge,
+   then enter your own OpenAI API key. The bridge endpoint is still specific to its
+   owner; sharing the APK does not grant anyone access to that private Site.
+3. Open **Доступ до телефону**. Enable Developer options and Wireless debugging
+   on Wi-Fi. Pair via notification RemoteInput while the Android pairing dialog
+   is open. Launch the local phone runtime. Automatic discovery accepts only
+   local addresses; manual connection port is available if discovery fails.
+   After reboot, the phone runtime must be started again.
+4. In **Діагностика**, run all checks and share the sanitized text report if
+   anything fails. Checks do not dial, capture audio, consume a call command, or
+   start paid inference. The API model check is metadata only; actual voice and
+   audio routing need a separate confirmed test call with a consenting peer.
+5. On Home, connect the receiver. It waits up to 20 minutes for one call, then
+   stops after delivering the result. The independent shell watchdog still bounds
+   the call and verifies hangup.
+
+## Architecture
+
+- `:domain` (plain Kotlin/JVM): profile, model selection, ports, call use case,
+  conversation completion, DTMF, PCM and unit tests.
+- `:data`: encrypted preferences and local history, private bridge HTTPS client,
+  OpenAI metadata check, bounded redacted event journal.
+- `:telephony`: UID-checked shell Binder/AIDL, Android Telecom, audio routing,
+  verified call lifecycle and Android adapter. Original Binder descriptor and
+  transaction IDs retained.
+- `:voice`: Realtime and Live voice engines, shared WebSocket configuration.
+- `:shell-runtime`: local-only ADB pairing/bootstrap and Binder handoff.
+- `:diagnostics`: read-only self-test orchestration and export.
+- `:app`: Koin composition root, ViewModel/StateFlow, Compose screens and
+  foreground receiver. UI cannot issue privileged native operations directly
+  except explicit runtime setup/stop.
+
+No secrets, numbers, task prompts, raw audio or transcripts are intentionally
+included in diagnostic reports. Up to 50 call result summaries are stored in
+encrypted app-local history and may contain personal information; clear history
+from Settings. The diagnostic journal is bounded to 250 events and contains
+fixed status codes and redacted exception stack frames.
+
+Build using JDK 17, Android SDK 35, Gradle wrapper:
+
+```sh
+./gradlew :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+```
+
+Version 0.5.0 retains all four voice model choices, custom introduction,
+optional consent question, arbitrary positive integer call duration in seconds,
+DTMF and existing voice turn timing/farewell. CI signing and the application ID
+remain unchanged.
+
+---
+
+## Historical release notes (older versions only)
+
+The following sections describe previous builds and their historical POC steps,
+not the current setup instructions.
+
+## Phone Agent Lab (v0.1)
 
 **An experimental, offline Android diagnostic tool, not yet an AI phone agent.**
 The goal of this first version is to establish whether a stock Pixel 9 Pro (Android 17)
@@ -374,3 +441,4 @@ Existing APKs signed with a previous ephemeral CI key require one final reinstal
 Subsequent main APKs can be upgraded in place as long as the signing key and
 application ID remain unchanged. For local builds with the same certificate, set
 `PHONE_AGENT_DEBUG_KEYSTORE` to the absolute path to the retained keystore.
+

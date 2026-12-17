@@ -10,12 +10,11 @@ android {
         applicationId = "dev.phoneagent.lab"
         minSdk = 33
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.4.2"
+        versionCode = 17
+        versionName = "0.5.0"
     }
     buildFeatures {
         compose = true
-        aidl = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -50,12 +49,20 @@ dependencies {
     implementation(project(":shell-runtime"))
     implementation(platform("androidx.compose:compose-bom:2025.03.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation(project(":domain"))
+    implementation(project(":data"))
+    implementation(project(":telephony"))
+    implementation(project(":voice"))
+    implementation(project(":diagnostics"))
+    implementation("io.insert-koin:koin-android:4.0.4")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     testImplementation("junit:junit:4.13.2")
 }
+
 
 

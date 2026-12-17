@@ -1,0 +1,37 @@
+package dev.phoneagent.domain
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AssistantProfileTest {
+    @Test fun defaultsAndBounds() {
+        assertEquals(120, AssistantProfile().maxSeconds)
+        assertEquals(1, AssistantProfile(maxSeconds=0).normalized().maxSeconds)
+        assertEquals(999, AssistantProfile(maxSeconds=999).normalized().maxSeconds)
+        assertEquals(7200, AssistantProfile(maxSeconds=7200).normalized().maxSeconds)
+        assertEquals(Int.MAX_VALUE, AssistantProfile(maxSeconds=Int.MAX_VALUE).normalized().maxSeconds)
+        assertEquals("marin", AssistantProfile(voice="unknown").normalized().voice)
+    }
+
+    @Test fun customIntroductionDoesNotHaveCannedWords() {
+        val opening = "Привіт, я AI-помічник Кирила!"
+        val profile = AssistantProfile(opening=opening, askConsent=false)
+        assertEquals(opening, profile.disclosure())
+        assertEquals("Привіт, я AI-помічник Кирила! Можемо поговорити?",
+            profile.copy(askConsent=true).disclosure())
+        assertEquals("Привіт, я AI-помічник Кирила! Зручно зараз?",
+            profile.copy(askConsent=true, consentPrompt="Зручно зараз?").disclosure())
+        assertEquals("Привіт! Я Аліса, AI-помічник Кирила.", AssistantProfile(name="Аліса").intro())
+    }
+
+    @Test fun arbitraryOpeningIsNotValidatedOrRewritten() {
+        val text = "  Привіт, це Мія, помічниця Кирила.  "
+        assertEquals(text, AssistantProfile(opening=text, askConsent=false).disclosure())
+        assertEquals("", AssistantProfile(opening="", askConsent=false).disclosure())
+        assertEquals("Можемо поговорити?", AssistantProfile(opening="", askConsent=true).disclosure())
+        val long = "Привіт! ".repeat(100)
+        assertEquals(long, AssistantProfile(opening=long, askConsent=false).disclosure())
+        assertEquals(AssistantProfile.DEFAULT_OPENING, AssistantProfile.migrateOpening(""))
+        assertEquals("Маю коротке питання.", AssistantProfile.migrateOpening("Маю коротке питання."))
+    }
+}

@@ -52,7 +52,7 @@ jobs:
           keytool -genkeypair -storetype PKCS12 -keystore "$keystore" -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Disposable CI test key"
           echo "PHONE_AGENT_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
       - name: Test and assemble
-        run: ./gradlew --no-daemon :shell-runtime:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
       - name: Verify APK signing certificate
         shell: bash
         run: |
@@ -73,3 +73,4 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/phone-agent-debug.p12"
+

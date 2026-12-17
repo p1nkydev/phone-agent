@@ -1,0 +1,73 @@
+package dev.phoneagent.domain
+
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** One explicitly authorized call. The independent shell watchdog still owns hangup safety. */
+class CallRunner(private val telephony: TelephonyGateway, private val engine: VoiceEngine,
+                 private val clock: MonotonicClock, private val journal: EventJournal) {
+
+    fun execute(client: PhoneCallPort, number: String, task: String, key: String, model: String,
+                profile: AssistantProfile, seconds: Int, cancelled: AtomicBoolean,
+                update: (String) -> Unit): CallResult {
+        val deadline = clock.now() + seconds * 1000L
+        var attempt = false
+        var result = CallResult("failed", "Call was not verified.")
+        fun stage(code: String) { journal.event("call", code); update(code) }
+        try {
+            if (seconds < CallPolicy.MIN_SECONDS || !CallPolicy.allowed(number))
+                return CallResult("failed", "Invalid call destination or duration.", "number_or_duration_not_allowed")
+            if (cancelled.get()) return CallResult("cancelled", "Cancelled before dialing.")
+            stage("validating_number")
+            val emergency = try { telephony.isEmergency(number) } catch (e: Exception) {
+                journal.failure("call", "emergency_check", e)
+                return CallResult("failed", "Android could not verify that the destination is non-emergency. No call made.",
+                    "app_emergency_check_${e.javaClass.simpleName}")
+            }
+            if (emergency) return CallResult("failed", "Emergency destinations are not allowed.", "app_emergency_number")
+            if (cancelled.get()) return CallResult("cancelled", "Cancelled before dialing.")
+            stage("dialing")
+            attempt = true
+            val start = client.dial(number, seconds, true)
+            result = if (start != "dialing") when (start) {
+                "busy" -> CallResult("busy", "Another call is active; no call made.")
+                "inspect_phone_manually" -> CallResult("failed", "A phone call may still be active; inspect the Phone app manually.", start)
+                else -> CallResult("failed", "Phone could not dial. No verified result.", start)
+            } else {
+                var state = client.state()
+                while (state == "dialing" && !cancelled.get() && clock.now() < deadline) {
+                    clock.sleep(200)
+                    state = client.state()
+                }
+                when {
+                    cancelled.get() -> CallResult("cancelled", "Call cancelled.")
+                    state == "active" -> {
+                        stage("opening_audio")
+                        if (!client.openAudio()) CallResult("failed", "Verified TELEPHONY audio could not open.", "direct_audio_8k")
+                        else engine.run(client, key, model, profile, task, cancelled, deadline, ::stage)
+                    }
+                    state == "no_answer" || state == "dialing" -> CallResult("no_answer", "No verified answer before the deadline.")
+                    else -> CallResult("failed", "Could not verify an answered outgoing SIM call.", state)
+                }
+            }
+        } catch (e: Exception) {
+            journal.failure("call", "execution", e)
+            result = if (cancelled.get()) CallResult("cancelled", "Call cancelled.")
+            else CallResult("failed", "Phone call failed before verification.", e.javaClass.simpleName)
+        } finally {
+            if (attempt) {
+                runCatching { client.stop() }.onFailure { journal.failure("call", "stop", it) }
+                var finalState = runCatching { client.state() }.getOrDefault("inspect_phone_manually")
+                val until = clock.now() + 6500L
+                while (finalState in setOf("active", "dialing", "stopping") && clock.now() < until) {
+                    runCatching { clock.sleep(100) }
+                    finalState = runCatching { client.state() }.getOrDefault("inspect_phone_manually")
+                }
+                if (finalState in setOf("active", "dialing", "stopping") || finalState.startsWith("inspect_phone_manually")) {
+                    result = CallResult("failed", "Check the Phone app manually — hangup could not be verified. ${result.summary}".take(700), finalState)
+                }
+            }
+        }
+        journal.event("call", "end_${result.status}")
+        return result
+    }
+}
