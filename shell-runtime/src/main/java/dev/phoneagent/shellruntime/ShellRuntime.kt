@@ -43,79 +43,129 @@ object ShellRuntime {
         true
     }
 
-    fun pair(context: Context, port: Int, code: String, done: () -> Unit = {}) {
-        if (!LaunchProtocol.port(port) || !LaunchProtocol.code(code)) {
-            mutableState.update { it.copy(message = "Введи порт сполучення і шестизначний код.") }
-            done(); return
+    /** The code is always entered by the user from Android's pairing dialog.
+     * Resolve only an advertised localhost port and immediately bootstrap on success.
+     * Completion runs on the worker (or immediately if the operation cannot start).
+     */
+    fun pairAuto(context: Context, code: String, done: (Boolean) -> Unit = {}) =
+        pairWithPort(context, code, { LocalAdbDiscovery.port(context.applicationContext, AdbAdvertisement.PAIRING) }, done)
+
+    fun pair(context: Context, port: Int, code: String, done: (Boolean) -> Unit = {}) {
+        if (!LaunchProtocol.port(port)) {
+            mutableState.update { it.copy(message = "Введи порт сполучення з Wireless debugging.") }
+            done(false); return
         }
-        if (!begin("Сполучення з локальним ADB…")) { done(); return }
+        pairWithPort(context, code, { port }, done)
+    }
+
+    private fun pairWithPort(
+        context: Context, code: String, resolvePort: () -> Int, done: (Boolean) -> Unit
+    ) {
+        if (!LaunchProtocol.code(code)) {
+            mutableState.update { it.copy(message = "Введи шестизначний код з Android.") }
+            done(false); return
+        }
+        if (binder() != null) { done(true); return }
+        if (!begin("Шукаю локальний порт сполучення…")) { done(false); return }
         val app = context.applicationContext
         Thread({
+            var pairedNow = false
             try {
+                checkSupportedDevice(app)
+                val port = resolvePort()
+                mutableState.update { it.copy(message = "Сполучення з локальним ADB…") }
                 val adb = LocalAdbIdentity(app, create = true)
                 try {
-                    check(adb.pair(LaunchProtocol.HOST, port, code))
+                    check(adb.pair(LaunchProtocol.HOST, port, code)) { "Pairing failed" }
                     check(LocalAdbIdentity.recordPaired(app))
-                    mutableState.update { it.copy(paired = true, message = "Сполучено. Запусти доступ до телефону.") }
+                    pairedNow = true
+                    mutableState.update { it.copy(paired = true, message = "Сполучено. Шукаю порт запуску…") }
                 } finally { runCatching { adb.disconnect() } }
+                // Stay busy from discovery through the verified Binder handoff.
+                launchOnWorker(app) { LocalAdbDiscovery.port(app, AdbAdvertisement.CONNECTION) }
             } catch (e: Throwable) {
-                mutableState.update { it.copy(message = "Не вдалося сполучити: ${errorKind(e)}. Перевір порт і код.") }
+                mutableState.update { it.copy(running = binder() != null, message = when {
+                    binder() != null -> "Shell активний (UID 2000)."
+                    pairedNow -> launchError(e)
+                    e is AdbDiscoveryException ->
+                        "Не вдалося знайти порт сполучення. Залиши діалог Android відкритим і у сповіщенні введи порт та новий код."
+                    else -> "Не вдалося сполучити: ${errorKind(e)}. Відкрий новий код Android і повтори."
+                }) }
             } finally {
                 mutableState.update { it.copy(busy = false) }
-                done()
+                done(binder() != null)
             }
         }, "phone-agent-adb-pair").start()
     }
 
-    fun start(context: Context, port: Int) {
+    fun start(context: Context, port: Int, done: (Boolean) -> Unit = {}) {
         if (!LaunchProtocol.port(port)) {
             mutableState.update { it.copy(message = "Введи порт підключення з Wireless debugging.") }
-            return
+            done(false); return
         }
-        startWithPort(context) { port }
+        startWithPort(context, { port }, done)
     }
 
-    fun startAuto(context: Context) = startWithPort(context) { LocalAdbDiscovery.port(context.applicationContext) }
+    /** Automatic reconnect never arms a receiver or places a call. */
+    fun startAuto(context: Context, done: (Boolean) -> Unit = {}) =
+        startWithPort(context, { LocalAdbDiscovery.port(context.applicationContext, AdbAdvertisement.CONNECTION) }, done)
 
-    private fun startWithPort(context: Context, resolvePort: () -> Int) {
-        if (binder() != null || !begin("Запуск доступу до телефону…")) return
+    private fun startWithPort(context: Context, resolvePort: () -> Int, done: (Boolean) -> Unit) {
+        if (binder() != null) { done(true); return }
+        if (!begin("Шукаю локальний порт підключення…")) { done(false); return }
         val app = context.applicationContext
         Thread({
-            var request: Pending? = null
-            try {
-                check(LocalAdbIdentity.paired(app)) { "Not paired" }
-                check(app.packageName == LaunchProtocol.APP)
-                check(android.os.Process.myUid() / 100000 == 0) { "Primary user only" }
-                val port = resolvePort()
-                val adb = LocalAdbIdentity(app, create = false)
-                try {
-                    check(adb.connect(LaunchProtocol.HOST, port)) { "ADB connection failed" }
-                    val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                    val token = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    bytes.fill(0)
-                    val launch = Pending(token, SystemClock.elapsedRealtime() + 25_000L)
-                    request = launch
-                    synchronized(lock) { pending = launch }
-                    adb.openStream("shell:").use { stream ->
-                        val command = LaunchProtocol.launchCommand(app.applicationInfo.sourceDir, token)
-                        val commandBytes = command.toByteArray(Charsets.UTF_8)
-                        try { stream.write(commandBytes, 0, commandBytes.size); stream.flush() }
-                        finally { commandBytes.fill(0) }
-                        check(launch.latch.await(22, TimeUnit.SECONDS) && binder() != null) { "Binder handoff timeout" }
-                    }
-                } finally { runCatching { adb.disconnect() } }
+            try { launchOnWorker(app, resolvePort) }
+            catch (e: Throwable) {
                 mutableState.update { it.copy(running = binder() != null, message =
-                    if (binder() != null) "Shell активний (UID 2000). Wireless debugging можна вимкнути."
-                    else "Shell завершився.") }
-            } catch (e: Throwable) {
-                mutableState.update { it.copy(running = binder() != null, message =
-                    if (binder() != null) "Shell активний (UID 2000)."
-                    else "Не вдалося запустити shell: ${errorKind(e)}. Перевір Wireless debugging або введи порт вручну.") }
+                    if (binder() != null) "Shell активний (UID 2000)." else launchError(e)) }
             } finally {
-                synchronized(lock) { if (pending === request) pending = null }
                 mutableState.update { it.copy(busy = false) }
+                done(binder() != null)
             }
         }, "phone-agent-adb-start").start()
+    }
+
+    private fun checkSupportedDevice(app: Context) {
+        check(app.packageName == LaunchProtocol.APP)
+        check(android.os.Process.myUid() / 100000 == 0) { "Primary user only" }
+    }
+
+    private fun launchError(e: Throwable): String =
+        if (e is AdbDiscoveryException)
+            "Не знайдено порт підключення. Увімкни Wireless debugging або введи порт вручну."
+        else "Не вдалося запустити доступ: ${errorKind(e)}. Перевір Wireless debugging або сполучи пристрій повторно."
+
+    private fun launchOnWorker(app: Context, resolvePort: () -> Int) {
+        var request: Pending? = null
+        try {
+            check(LocalAdbIdentity.paired(app)) { "Not paired" }
+            checkSupportedDevice(app)
+            val port = resolvePort()
+            mutableState.update { it.copy(message = "Запускаю доступ до телефону…") }
+            val adb = LocalAdbIdentity(app, create = false)
+            try {
+                check(adb.connect(LaunchProtocol.HOST, port)) { "ADB connection failed" }
+                val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                val token = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                bytes.fill(0)
+                val launch = Pending(token, SystemClock.elapsedRealtime() + 25_000L)
+                request = launch
+                synchronized(lock) { pending = launch }
+                adb.openStream("shell:").use { stream ->
+                    val command = LaunchProtocol.launchCommand(app.applicationInfo.sourceDir, token)
+                    val commandBytes = command.toByteArray(Charsets.UTF_8)
+                    try { stream.write(commandBytes, 0, commandBytes.size); stream.flush() }
+                    finally { commandBytes.fill(0) }
+                    check(launch.latch.await(22, TimeUnit.SECONDS) && binder() != null) { "Binder handoff timeout" }
+                }
+            } finally { runCatching { adb.disconnect() } }
+            mutableState.update { it.copy(running = binder() != null, message =
+                if (binder() != null) "Телефон готовий. Wireless debugging можна вимкнути."
+                else "Доступ до телефону завершився.") }
+        } finally {
+            synchronized(lock) { if (pending === request) pending = null }
+        }
     }
 
     internal fun acceptHandoff(token: String, service: IBinder): IBinder? = synchronized(lock) {

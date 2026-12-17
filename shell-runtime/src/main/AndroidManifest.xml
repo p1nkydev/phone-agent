@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <application>
         <!-- Shell can publish only an authenticated, one-shot Binder handoff. -->
         <provider
@@ -9,5 +10,14 @@
         <receiver
             android:name="dev.phoneagent.shellruntime.PairReplyReceiver"
             android:exported="false" />
+        <service
+            android:name="dev.phoneagent.shellruntime.PairSetupService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-triggered local ADB setup; short-lived, no call or remote commands" />
+        </service>
     </application>
 </manifest>
+

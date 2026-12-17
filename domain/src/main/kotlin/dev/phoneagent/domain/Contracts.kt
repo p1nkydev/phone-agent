@@ -13,9 +13,9 @@ interface SettingsRepository {
     fun saveApiKey(key: String)
     fun apiKey(): String?
     fun model(): String
-    fun saveModel(value: String)
     fun profile(): AssistantProfile
-    fun saveProfile(profile: AssistantProfile)
+    /** Persist the profile and the selected model together, before reporting success. */
+    fun saveAssistant(profile: AssistantProfile, model: String)
     fun forgetApiKey()
     fun forget()
 }

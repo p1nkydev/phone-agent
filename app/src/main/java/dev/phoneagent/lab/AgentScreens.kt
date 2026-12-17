@@ -12,9 +12,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -37,23 +39,48 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val receiver by BridgeRuntime.state.collectAsStateWithLifecycle()
     val shell by ShellRuntime.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
-    val goBack = { page = if (page == Page.SETTINGS) Page.HOME else Page.SETTINGS }
-    val blocked = receiver.running || setup.testing
-    val ready = setup.paired && setup.hasKey && shell.running
+    var returnPage by rememberSaveable { mutableStateOf(Page.HOME) }
+    fun navigate(next: Page) {
+        if (page != next) {
+            returnPage = page
+            page = next
+        }
+    }
+    val goBack = {
+        page = if (page == Page.SETTINGS) Page.HOME else returnPage
+        returnPage = Page.HOME
+    }
+    val blocked = receiver.running || setup.testing || setup.saving || !setup.loaded
+    val ready = setup.paired && setup.hasKey && !setup.assistantUnavailable && shell.running
+    val canConnect = setup.paired && setup.hasKey && !setup.assistantUnavailable && (shell.paired || shell.running)
     var confirm by remember { mutableStateOf(false) }
-    BackHandler(page != Page.HOME) { goBack() }
+    var launchingPhone by remember { mutableStateOf(false) }
+    BackHandler(page != Page.HOME) { if (!setup.saving) goBack() }
+    LaunchedEffect(setup.completedChange, page) {
+        val completed = setup.completedChange ?: return@LaunchedEffect
+        when {
+            page == Page.ASSISTANT && completed == SettingsChange.ASSISTANT -> goBack()
+            page == Page.CONNECT && completed in setOf(SettingsChange.API_KEY, SettingsChange.PAIRING) -> {
+                if (!(setup.paired && setup.hasKey) && !setup.completedChangeWasReplacement)
+                    return@LaunchedEffect // The connection screen remains open and consumes this result.
+                goBack()
+            }
+        }
+        vm.consumeChange(completed)
+    }
     LaunchedEffect(receiver.running) { if (!receiver.running) vm.refresh() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (page != Page.HOME) TextButton(onClick = goBack) { Text("←") }
-                    Text(page.title, Modifier.weight(1f), style = if (page == Page.HOME)
-                        MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    if (page == Page.HOME) TextButton(onClick = { page = Page.SETTINGS }) { Text("Налаштування") }
-                }
+            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                if (page == Page.HOME) {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { navigate(Page.SETTINGS) }) { Text("Налаштування") }
+                    }
+                } else AgentTopBar(page.title, !setup.saving, goBack)
                 key(page) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         when (page) {
                             Page.HOME -> {
@@ -64,38 +91,59 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                         Text(when {
                                             receiver.online && receiver.armed -> "На зв’язку"
                                             receiver.running -> "Приймач активний"
-                                            ready -> "Готовий до підключення"
+                                            !setup.loaded -> "Завантаження…"
+                                            launchingPhone -> "Запускаю доступ до телефону"
+                                            canConnect -> "Готовий до підключення"
                                             else -> "Потрібне налаштування"
                                         }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Text(if (receiver.running || ready) receiver.message else "Заверши підключення, щоб асистент міг телефонувати.",
+                                    Text(when {
+                                        !setup.loaded -> "Перевіряю збережені підключення."
+                                        launchingPhone -> "Автоматично підключаюся до локального Android."
+                                        receiver.running || ready -> receiver.message
+                                        canConnect -> "Доступ до телефону запуститься автоматично."
+                                        else -> "Заверши підключення, щоб асистент міг телефонувати."
+                                    },
                                         style = MaterialTheme.typography.bodyMedium)
+                                    if (launchingPhone) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     if (receiver.running) Primary("Зупинити", { activity.stopReceiver() }, error = true)
-                                    else Primary(if (ready) "Підключитися" else "Налаштувати підключення", {
-                                        if (ready) confirm = true else page = if (!setup.paired || !setup.hasKey) Page.CONNECT else Page.PHONE
-                                    }, enabled = !setup.testing)
-                                    if (ready && !receiver.running) Hint("Один дзвінок · очікування до 20 хв")
+                                    else Primary(when {
+                                        launchingPhone -> "Підключення…"
+                                        canConnect -> "Підключитися"
+                                        else -> "Налаштувати підключення"
+                                    }, {
+                                        if (canConnect) confirm = true else navigate(when {
+                                            !setup.paired || !setup.hasKey -> Page.CONNECT
+                                            setup.assistantUnavailable -> Page.ASSISTANT
+                                            else -> Page.PHONE
+                                        })
+                                    }, enabled = !blocked && !launchingPhone && !shell.busy)
+                                    if (canConnect && !receiver.running) Hint("Один дзвінок · очікування до 20 хв")
                                 }
                                 Panel {
-                                    StatusLine("ChatGPT", setup.paired, if (setup.paired) "Підключено" else "Не підключено") { page = Page.CONNECT }
+                                    StatusLine("ChatGPT", setup.paired, if (setup.paired) "Підключено" else "Не підключено") { navigate(Page.CONNECT) }
                                     HorizontalDivider()
-                                    StatusLine("OpenAI API", setup.hasKey, if (setup.hasKey) "Налаштовано" else "Потрібен ключ") { page = Page.CONNECT }
+                                    StatusLine("OpenAI API", setup.hasKey, if (setup.hasKey) "Налаштовано" else "Потрібен ключ") { navigate(Page.CONNECT) }
                                     HorizontalDivider()
-                                    StatusLine("Телефон", shell.running, if (shell.running) "Готовий" else "Потрібен доступ") { page = Page.PHONE }
+                                    StatusLine("Телефон", shell.running, when {
+                                        shell.running -> "Готовий"
+                                        shell.paired -> "Сполучено"
+                                        else -> "Потрібен доступ"
+                                    }) { navigate(Page.PHONE) }
                                 }
                             }
                             Page.SETTINGS -> {
                                 Panel {
-                                    MenuRow("Підключення", "ChatGPT та API-ключ") { page = Page.CONNECT }
+                                    MenuRow("Підключення", "ChatGPT та API-ключ") { navigate(Page.CONNECT) }
                                     HorizontalDivider()
-                                    MenuRow("Доступ до телефону", if (shell.running) "Активний" else "Налаштувати Android") { page = Page.PHONE }
+                                    MenuRow("Доступ до телефону", if (shell.running) "Активний" else "Налаштувати Android") { navigate(Page.PHONE) }
                                     HorizontalDivider()
-                                    MenuRow("Асистент", "${setup.profile.name} · ${VoiceModel.fromApiName(setup.model).label}") { page = Page.ASSISTANT }
+                                    MenuRow("Асистент", "${setup.profile.name} · ${VoiceModel.fromApiName(setup.model).label}") { navigate(Page.ASSISTANT) }
                                 }
                                 Panel {
-                                    MenuRow("Діагностика", "Автоматична перевірка та звіт") { page = Page.DIAGNOSTICS }
+                                    MenuRow("Діагностика", "Автоматична перевірка та звіт") { navigate(Page.DIAGNOSTICS) }
                                     HorizontalDivider()
-                                    MenuRow("Історія дзвінків", "Локальні результати") { vm.refresh(); page = Page.HISTORY }
+                                    MenuRow("Історія дзвінків", "Локальні результати") { vm.refresh(); navigate(Page.HISTORY) }
                                     HorizontalDivider()
                                     MenuRow("Робота у фоні", "Налаштування батареї Android") { activity.batterySettings() }
                                 }
@@ -122,8 +170,39 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Підключити приймач?") },
         text = { Text("ChatGPT зможе здійснити один дзвінок протягом наступних 20 хв. Голосовий API тарифікується окремо. Максимальна тривалість: ${setup.profile.maxSeconds} с.") },
-        confirmButton = { TextButton(onClick = { confirm = false; activity.startReceiver() }) { Text("Підключити") } },
+        confirmButton = { TextButton(onClick = {
+            confirm = false
+            if (ShellRuntime.binder() != null) activity.startReceiver()
+            else {
+                launchingPhone = true
+                ShellRuntime.startAuto(activity) { ok ->
+                    activity.runOnUiThread {
+                        launchingPhone = false
+                        if (!activity.isDestroyed && page == Page.HOME) {
+                            if (ok && activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                                activity.startReceiver()
+                            else if (ok) vm.message("Доступ до телефону запущено. Натисни «Підключитися», щоб увімкнути приймач.")
+                            else vm.message("Не вдалося автоматично запустити телефон. Перевір Wi-Fi та Wireless debugging у налаштуваннях доступу до телефону.")
+                        }
+                    }
+                }
+            }
+        }) { Text("Підключити") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Скасувати") } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun AgentTopBar(title: String, canGoBack: Boolean, onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(title, fontWeight = FontWeight.SemiBold) },
+        navigationIcon = {
+            IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(48.dp)) {
+                Icon(painterResource(R.drawable.ic_agent_back), contentDescription = "Назад", modifier = Modifier.size(24.dp))
+            }
+        },
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+    )
 }
 
 @Composable private fun Panel(active: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
@@ -155,38 +234,181 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun ConnectionScreen(setup: SetupState, blocked: Boolean, vm: AgentViewModel, activity: BridgeActivity) {
     var code by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
-    var forget by remember { mutableStateOf("") }
-    Panel {
-        Text("ChatGPT", style = MaterialTheme.typography.titleLarge)
-        Hint(if (setup.paired) "Пристрій сполучено." else "Відкрий сторінку сполучення й повернися із зашифрованим кодом.")
-        Primary(if (setup.paired) "Сполучити повторно" else "Сполучити з ChatGPT", { vm.beginPairing(activity::openPairing) }, !blocked)
-        OutlinedTextField(code, { code = it }, label = { Text("Код сполучення") }, modifier = Modifier.fillMaxWidth(),
-            enabled = !blocked, visualTransformation = PasswordVisualTransformation(), maxLines = 2)
-        OutlinedButton(onClick = { vm.acceptPairing(code); code = "" }, enabled = !blocked && code.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Підтвердити код") }
-        if (setup.paired) TextButton(onClick = { forget = "bridge" }, enabled = !blocked) { Text("Від’єднати") }
+    var pairEntry by rememberSaveable { mutableStateOf(false) }
+    var editKey by rememberSaveable { mutableStateOf(false) }
+    var confirmation by remember { mutableStateOf("") }
+    val enabled = !blocked && setup.loaded && !setup.saving
+    val beginPairing = {
+        vm.beginPairing { url ->
+            activity.openPairing(url)
+            code = ""
+            pairEntry = true
+        }
+        Unit
+    }
+
+    // Do not clear the user's input or collapse the editor on failed saves.
+    LaunchedEffect(setup.completedChange) {
+        when (setup.completedChange) {
+            SettingsChange.PAIRING -> { code = ""; pairEntry = false }
+            SettingsChange.API_KEY -> { key = ""; editKey = false }
+            SettingsChange.FORGET_BRIDGE -> { code = ""; pairEntry = false }
+            SettingsChange.FORGET_KEY -> { key = ""; editKey = false }
+            else -> Unit
+        }
+        // Initial setup stays open until both services are configured. The
+        // top-level navigator consumes completed full-setup/replacement events.
+        if ((!setup.paired || !setup.hasKey) && !setup.completedChangeWasReplacement) {
+            when (setup.completedChange) {
+                SettingsChange.PAIRING -> vm.consumeChange(SettingsChange.PAIRING)
+                SettingsChange.API_KEY -> vm.consumeChange(SettingsChange.API_KEY)
+                else -> Unit
+            }
+        }
+    }
+    if (!setup.loaded) {
+        Panel {
+            Text("Завантажую підключення…")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        return
+    }
+    if (setup.saving) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     Panel {
-        Text("OpenAI API", style = MaterialTheme.typography.titleLarge)
-        Hint(if (setup.hasKey) "Ключ збережено на цьому пристрої." else "Введи власний API-ключ. Голосова модель оплачується окремо від підписки ChatGPT.")
-        OutlinedTextField(key, { key = it }, label = { Text("API-ключ") }, modifier = Modifier.fillMaxWidth(),
-            enabled = !blocked, singleLine = true, visualTransformation = PasswordVisualTransformation())
-        Primary("Зберегти ключ", { vm.saveKey(key); key = "" }, !blocked && key.isNotBlank())
-        if (setup.hasKey) TextButton(onClick = { forget = "key" }, enabled = !blocked) { Text("Видалити ключ") }
+        ConnectionStatus("ChatGPT", setup.paired, when {
+            setup.pairingUnavailable -> "Потрібне відновлення"
+            setup.paired -> "Сполучення збережено"
+            else -> "Не підключено"
+        })
+        when {
+            pairEntry -> {
+                Hint("Встав зашифрований код зі сторінки сполучення.")
+                OutlinedTextField(code, { code = it }, label = { Text("Код сполучення") },
+                    modifier = Modifier.fillMaxWidth(), enabled = enabled,
+                    visualTransformation = PasswordVisualTransformation(), maxLines = 3)
+                Primary("Підтвердити код", { vm.acceptPairing(code) },
+                    enabled && code.isNotBlank() && code.length <= 16000)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { confirmation = if (setup.paired || setup.pairingUnavailable) "repair" else "restart" },
+                        enabled = enabled) { Text("Новий код") }
+                    TextButton(onClick = { pairEntry = false; code = "" }, enabled = enabled) { Text("Скасувати") }
+                }
+            }
+            setup.paired -> FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { confirmation = "repair" }, enabled = enabled) { Text("Сполучити повторно") }
+                TextButton(onClick = { confirmation = "bridge" }, enabled = enabled,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Від’єднати") }
+            }
+            else -> {
+                Hint(if (setup.pairingUnavailable) "Не вдалося прочитати сполучення. Налаштуй його повторно."
+                    else "Відкрий сторінку сполучення та отримай код.")
+                Primary(if (setup.pairingUnavailable) "Сполучити повторно" else "Сполучити з ChatGPT", {
+                    if (setup.pairingUnavailable) confirmation = "repair" else beginPairing()
+                }, enabled)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { pairEntry = true }, enabled = enabled) { Text("Уже маю код") }
+                    if (setup.pairingUnavailable) TextButton(onClick = { confirmation = "bridge" }, enabled = enabled,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Від’єднати") }
+                }
+            }
+        }
     }
-    if (forget.isNotEmpty()) AlertDialog(onDismissRequest = { forget = "" }, title = { Text("Видалити підключення?") },
-        text = { Text("Доступ знадобиться налаштувати повторно.") },
-        confirmButton = { TextButton(onClick = { if (forget == "key") vm.forgetKey() else vm.forgetBridge(); forget = "" }) { Text("Видалити") } },
-        dismissButton = { TextButton(onClick = { forget = "" }) { Text("Скасувати") } })
+    Panel {
+        ConnectionStatus("OpenAI API", setup.hasKey, when {
+            setup.apiKeyUnavailable -> "Потрібне відновлення"
+            setup.hasKey -> "Ключ збережено"
+            else -> "Потрібен API-ключ"
+        })
+        if (!setup.hasKey || editKey) {
+            if (setup.apiKeyUnavailable) Hint("Не вдалося прочитати збережений ключ. Введи новий.")
+            else if (editKey && setup.hasKey) Hint("Поточний ключ залишиться збереженим, доки не збережеш новий.")
+            else Hint("Введи власний API-ключ. Голосовий API оплачується окремо від підписки ChatGPT.")
+            val validKey = key.trim().let { it.startsWith("sk-") && it.length in 20..512 && it.none(Char::isWhitespace) }
+            OutlinedTextField(key, { key = it }, label = { Text(if ((editKey && setup.hasKey) || setup.apiKeyUnavailable) "Новий API-ключ" else "API-ключ") },
+                modifier = Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = PasswordVisualTransformation(),
+                isError = key.isNotBlank() && !validKey,
+                supportingText = { if (key.isNotBlank() && !validKey) Text("Введи повний ключ, що починається з sk-.") })
+            Primary("Зберегти ключ", { vm.saveKey(key) }, enabled && validKey)
+            if (setup.hasKey) TextButton(onClick = { editKey = false; key = "" }, enabled = enabled) { Text("Скасувати") }
+            else if (setup.apiKeyUnavailable) TextButton(onClick = { confirmation = "key" }, enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Видалити ключ") }
+        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { editKey = true }, enabled = enabled) { Text("Змінити ключ") }
+            TextButton(onClick = { confirmation = "key" }, enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Видалити ключ") }
+        }
+    }
+    if (confirmation.isNotEmpty()) {
+        val action = confirmation
+        AlertDialog(onDismissRequest = { confirmation = "" },
+            title = { Text(when (action) {
+                "repair" -> "Сполучити повторно?"
+                "restart" -> "Створити новий код?"
+                "key" -> "Видалити API-ключ?"
+                else -> "Від’єднати ChatGPT?"
+            }) },
+            text = { Text(when (action) {
+                "repair" -> "Нове сполучення може зробити попереднє недійсним."
+                "restart" -> "Попередній код більше не працюватиме."
+                "key" -> "Для дзвінків потрібно буде зберегти API-ключ повторно."
+                else -> "Для роботи через ChatGPT знадобиться нове сполучення."
+            }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmation = ""
+                    when (action) {
+                        "repair", "restart" -> beginPairing()
+                        "key" -> vm.forgetKey()
+                        else -> vm.forgetBridge()
+                    }
+                }, enabled = enabled) { Text(when (action) {
+                    "repair" -> "Сполучити"
+                    "restart" -> "Створити"
+                    "key" -> "Видалити"
+                    else -> "Від’єднати"
+                }) }
+            },
+            dismissButton = { TextButton(onClick = { confirmation = "" }) { Text("Скасувати") } })
+    }
+}
+
+@Composable private fun ConnectionStatus(title: String, ready: Boolean, status: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (ready) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(44.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("✓", style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                }
+            }
+        } else {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(44.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("–", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(status, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable private fun PhoneScreen(shell: ShellRuntime.State, blocked: Boolean, activity: BridgeActivity) {
     var manual by rememberSaveable { mutableStateOf(false) }
     var port by rememberSaveable { mutableStateOf("") }
-    var pairPort by remember { mutableStateOf("") }
-    var pairCode by remember { mutableStateOf("") }
     val enabled = !blocked && !shell.busy
     Panel(active = shell.running) {
         Text(if (shell.running) "Телефон готовий" else if (shell.paired) "Доступ налаштовано" else "Налаштуй доступ Android",
@@ -194,11 +416,14 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
         Text(shell.message)
         if (shell.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (!shell.running) {
-            Hint("Увімкни параметри розробника → Wireless debugging. Підключися до Wi-Fi.")
             if (!shell.paired) {
+                Hint("Увімкни Wireless debugging у параметрах розробника. Відкрий сполучення за кодом.")
                 Primary("Сполучити пристрій", { activity.pairNotification() }, enabled)
-                Hint("У Wireless debugging відкрий сполучення за кодом. У сповіщенні Phone Agent введи порт і шестизначний код.")
-            } else Primary("Запустити доступ", { ShellRuntime.startAuto(activity) }, enabled)
+                Hint("Не закривай діалог Android. У сповіщенні Phone Agent введи лише 6 цифр коду. Порт знайдемо та запустимо доступ автоматично.")
+            } else {
+                Primary("Запустити доступ", { ShellRuntime.startAuto(activity) }, enabled)
+                Hint("Зазвичай достатньо увімкненого Wireless debugging та Wi-Fi. Код і порт повторно не потрібні.")
+            }
             TextButton(onClick = activity::developerSettings, enabled = enabled) { Text("Параметри розробника") }
             TextButton(onClick = { manual = !manual }, enabled = enabled) { Text(if (manual) "Приховати ручне налаштування" else "Ручне налаштування") }
         } else {
@@ -209,24 +434,36 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
         }
     }
     if (manual && !shell.running) Panel {
-        Text("Ручний запуск", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(port, { port = it.filter(Char::isDigit) }, label = { Text("Порт підключення ADB") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), enabled = enabled)
-        Primary("Запустити", { ShellRuntime.start(activity, port.toIntOrNull() ?: 0) }, enabled && shell.paired)
-        HorizontalDivider()
-        OutlinedTextField(pairPort, { pairPort = it.filter(Char::isDigit) }, label = { Text("Порт сполучення") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), enabled = enabled)
-        OutlinedTextField(pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, label = { Text("Код сполучення") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), enabled = enabled)
-        OutlinedButton(onClick = { ShellRuntime.pair(activity, pairPort.toIntOrNull() ?: 0, pairCode); pairCode = "" },
-            enabled = enabled && pairCode.length == 6, modifier = Modifier.fillMaxWidth()) { Text("Сполучити вручну") }
+        Text("Ручне налаштування", style = MaterialTheme.typography.titleMedium)
+        if (shell.paired) {
+            Hint("Якщо автоматичний запуск не знайшов порт, візьми його з основного екрана Wireless debugging.")
+            OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Порт підключення ADB") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), enabled = enabled)
+            Primary("Запустити вручну", { ShellRuntime.start(activity, port.toIntOrNull() ?: 0) },
+                enabled && port.toIntOrNull()?.let { it in 1024..65535 } == true)
+            HorizontalDivider()
+        }
+        Hint("Якщо Android відкликав авторизацію або не знайдено порт сполучення — відкрий новий код та введи у сповіщенні порт, пробіл і код (наприклад 34567 012345).")
+        OutlinedButton(onClick = { activity.pairNotification() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            Text(if (shell.paired) "Сполучити повторно" else "Сполучити вручну")
+        }
     }
 }
 
+private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
+    save = { listOf(it.name, it.voice, it.style, it.opening, it.consentPrompt, it.askConsent, it.maxSeconds) },
+    restore = { AssistantProfile(name = it[0] as String, voice = it[1] as String, style = it[2] as String,
+        opening = it[3] as String, consentPrompt = it[4] as String, askConsent = it[5] as Boolean, maxSeconds = it[6] as Int) }
+)
+
 @Composable private fun AssistantScreen(setup: SetupState, blocked: Boolean, vm: AgentViewModel) {
-    var draft by remember(setup.profile) { mutableStateOf(setup.profile) }
-    var model by remember(setup.model) { mutableStateOf(setup.model) }
-    var duration by remember(setup.profile) { mutableStateOf(setup.profile.maxSeconds.toString()) }
+    if (!setup.loaded) {
+        Panel { Hint("Завантажую налаштування…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        return
+    }
+    var draft by rememberSaveable(setup.profile, stateSaver = AssistantProfileSaver) { mutableStateOf(setup.profile) }
+    var model by rememberSaveable(setup.model) { mutableStateOf(setup.model) }
+    var duration by rememberSaveable(setup.profile) { mutableStateOf(setup.profile.maxSeconds.toString()) }
     val seconds = duration.toIntOrNull()
     val valid = seconds != null && seconds >= CallPolicy.MIN_SECONDS
     Panel {
@@ -259,8 +496,10 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
         }
         if (draft.askConsent) OutlinedTextField(draft.consentPrompt, { draft = draft.copy(consentPrompt = it) },
             label = { Text("Запитання") }, modifier = Modifier.fillMaxWidth(), enabled = !blocked)
-        Primary("Зберегти", { vm.saveProfile(draft.copy(maxSeconds = seconds!!), model) }, !blocked && valid)
-        if (blocked) Hint("Зупини приймач, щоб змінити налаштування.")
+        Primary(if (setup.changeInProgress == SettingsChange.ASSISTANT) "Зберігаю…" else "Зберегти",
+            { vm.saveProfile(draft.copy(maxSeconds = seconds!!), model) }, !blocked && valid)
+        if (setup.changeInProgress == SettingsChange.ASSISTANT) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (blocked && !setup.saving) Hint("Зупини приймач, щоб змінити налаштування.")
     }
 }
 

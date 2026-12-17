@@ -69,7 +69,8 @@ class BridgeActivity : ComponentActivity() {
         else { notificationAction = action; notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
     fun startReceiver(number: String? = null) = notifications {
-        if (BridgeRuntime.state.value.running || vm.state.value.testing) return@notifications
+        if (BridgeRuntime.state.value.running || vm.state.value.testing ||
+            !vm.state.value.loaded || vm.state.value.saving) return@notifications
         try {
             val intent = Intent(this, BridgeService::class.java)
             if (number != null) intent.setAction(BridgeService.ACTION_LOCAL_TEST).putExtra(BridgeService.TEST_NUMBER, number)

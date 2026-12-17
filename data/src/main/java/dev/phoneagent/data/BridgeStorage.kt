@@ -94,10 +94,6 @@ class BridgeStorage(context: Context) : SettingsRepository, HistoryRepository {
     }
     override fun model(): String =
         VoiceModel.fromApiName(prefs.getString("realtime_model", null)).apiName
-    override fun saveModel(value: String) {
-        require(VoiceModel.entries.any { it.apiName == value })
-        prefs.edit().putString("realtime_model", value).apply()
-    }
     override fun profile(): AssistantProfile = AssistantProfile(
         name = prefs.getString("assistant_name", null) ?: AssistantProfile().name,
         voice = prefs.getString("assistant_voice", null) ?: AssistantProfile().voice,
@@ -108,16 +104,18 @@ class BridgeStorage(context: Context) : SettingsRepository, HistoryRepository {
         askConsent = prefs.getBoolean("assistant_ask_consent", true),
         maxSeconds = prefs.getInt("assistant_max_seconds", CallPolicy.DEFAULT_SECONDS)
     ).normalized()
-    override fun saveProfile(profile: AssistantProfile) {
+    override fun saveAssistant(profile: AssistantProfile, model: String) {
+        require(VoiceModel.entries.any { it.apiName == model }) { "Invalid model" }
         val p = profile.normalized()
-        prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", p.voice)
+        check(prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", p.voice)
             .putString("assistant_style", p.style).putString("assistant_intro_v2", p.opening)
             .putString("assistant_consent_prompt", p.consentPrompt)
             .putBoolean("assistant_ask_consent", p.askConsent)
-            .putInt("assistant_max_seconds", p.maxSeconds).apply()
+            .putInt("assistant_max_seconds", p.maxSeconds)
+            .putString("realtime_model", model).commit()) { "Could not store assistant settings" }
     }
-    override fun forgetApiKey() { prefs.edit().remove("openai_key").apply() }
-    override fun forget() { prefs.edit().remove("credentials").remove("pending").apply() }
+    override fun forgetApiKey() { check(prefs.edit().remove("openai_key").commit()) { "Could not remove API key" } }
+    override fun forget() { check(prefs.edit().remove("credentials").remove("pending").commit()) { "Could not remove pairing" } }
     // Separate encrypted history. No numbers, task prompts, raw audio or transcripts.
     @Synchronized override fun entries(): List<CallHistoryEntry> {
         val bytes = get("call_history_v1") ?: return emptyList()
@@ -139,5 +137,5 @@ class BridgeStorage(context: Context) : SettingsRepository, HistoryRepository {
         val bytes = array.toString().toByteArray(Charsets.UTF_8)
         try { put("call_history_v1", bytes) } finally { bytes.fill(0) }
     }
-    @Synchronized override fun clear() { prefs.edit().remove("call_history_v1").apply() }
+    @Synchronized override fun clear() { check(prefs.edit().remove("call_history_v1").commit()) { "Could not clear call history" } }
 }

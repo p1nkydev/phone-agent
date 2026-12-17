@@ -16,11 +16,16 @@ internal object LaunchProtocol {
     fun code(value: String) = value.matches(Regex("[0-9]{6}"))
     fun nonce(value: String) = value.matches(Regex("[0-9a-f]{64}"))
 
-    fun parsePairReply(text: String): Pair<Int, String>? {
+    /** A six-digit reply discovers the port; port + code is the manual fallback. */
+    data class PairReply(val port: Int?, val code: String)
+
+    fun parsePairReply(text: String): PairReply? {
         val fields = text.trim().split(Regex("\\s+"))
+        if (fields.size == 1 && code(fields[0])) return PairReply(null, fields[0])
         if (fields.size != 2) return null
+        if (!fields[0].matches(Regex("[0-9]{1,5}"))) return null
         val parsedPort = fields[0].toIntOrNull() ?: return null
-        return if (port(parsedPort) && code(fields[1])) parsedPort to fields[1] else null
+        return if (port(parsedPort) && code(fields[1])) PairReply(parsedPort, fields[1]) else null
     }
 
     fun launchCommand(apkPath: String, token: String): String {
@@ -31,3 +36,4 @@ internal object LaunchProtocol {
             "--nice-name=$APP:embedded_shell $ENTRY $token </dev/null >/dev/null 2>&1 &\nexit\n"
     }
 }
+

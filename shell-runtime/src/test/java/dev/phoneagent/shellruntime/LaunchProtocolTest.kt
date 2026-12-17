@@ -5,7 +5,13 @@ import org.junit.Test
 
 class LaunchProtocolTest {
     @Test fun strictPairingInput() {
-        assertEquals(34567 to "012345", LaunchProtocol.parsePairReply("34567 012345"))
+        assertEquals(LaunchProtocol.PairReply(null, "012345"), LaunchProtocol.parsePairReply("012345"))
+        assertEquals(LaunchProtocol.PairReply(null, "012345"), LaunchProtocol.parsePairReply(" 012345 "))
+        assertEquals(LaunchProtocol.PairReply(34567, "012345"), LaunchProtocol.parsePairReply("34567 012345"))
+        assertNull(LaunchProtocol.parsePairReply("12345"))
+        assertNull(LaunchProtocol.parsePairReply("1234567"))
+        assertNull(LaunchProtocol.parsePairReply("01234a"))
+        assertNull(LaunchProtocol.parsePairReply("012345;cmd"))
         assertNull(LaunchProtocol.parsePairReply("34567 12345"))
         assertNull(LaunchProtocol.parsePairReply("localhost 34567 012345"))
         assertNull(LaunchProtocol.parsePairReply("34567 012345; cmd"))
@@ -23,3 +29,4 @@ class LaunchProtocolTest {
         LaunchProtocol.launchCommand("/data/app/abc/base.apk", "a; id")
     }
 }
+

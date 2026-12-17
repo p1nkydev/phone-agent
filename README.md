@@ -1,4 +1,4 @@
-# Phone Agent 0.5.0
+# Phone Agent 0.5.1
 
 Android companion for a private ChatGPT bridge and SIM calls using the embedded
 local ADB runtime. No separate Shizuku app, desktop or root is needed.
@@ -13,15 +13,19 @@ require physical-device validation on each supported Android version.
    then enter your own OpenAI API key. The bridge endpoint is still specific to its
    owner; sharing the APK does not grant anyone access to that private Site.
 3. Open **Доступ до телефону**. Enable Developer options and Wireless debugging
-   on Wi-Fi. Pair via notification RemoteInput while the Android pairing dialog
-   is open. Launch the local phone runtime. Automatic discovery accepts only
-   local addresses; manual connection port is available if discovery fails.
-   After reboot, the phone runtime must be started again.
+   on Wi-Fi. Open Android's pairing-code dialog and enter only the six digits
+   into the Phone Agent notification; the app discovers the pairing port and
+   then tries to launch the local phone runtime. Manual port entry remains
+   available when discovery fails. Pairing and system approval are still
+   explicit user actions. Discovery only accepts addresses belonging to this
+   device.
 4. In **Діагностика**, run all checks and share the sanitized text report if
    anything fails. Checks do not dial, capture audio, consume a call command, or
    start paid inference. The API model check is metadata only; actual voice and
    audio routing need a separate confirmed test call with a consenting peer.
-5. On Home, connect the receiver. It waits up to 20 minutes for one call, then
+5. On Home, connect the receiver. If already paired, Phone Agent tries to
+   start its runtime automatically (including after reboot when Wireless
+   debugging is available). It waits up to 20 minutes for one call, then
    stops after delivering the result. The independent shell watchdog still bounds
    the call and verifies hangup.
 
@@ -53,10 +57,17 @@ Build using JDK 17, Android SDK 35, Gradle wrapper:
 ./gradlew :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Version 0.5.0 retains all four voice model choices, custom introduction,
+Version 0.5.1 retains all four voice model choices, custom introduction,
 optional consent question, arbitrary positive integer call duration in seconds,
 DTMF and existing voice turn timing/farewell. CI signing and the application ID
 remain unchanged.
+
+The connection screen shows saved integrations without displaying their
+credential fields. Settings navigate back after successful writes; failures
+keep the current form open. No runtime or receiver is armed automatically at
+boot. On Android 17, trusted Wi-Fi networks can support automatic ADB
+reconnection, but actual on-phone discovery and bootstrap still require
+physical-device validation.
 
 ---
 
