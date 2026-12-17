@@ -122,11 +122,16 @@ class BridgeService : Service() {
         val deadline = SystemClock.elapsedRealtime() + TEST_WINDOW_MS
         var armed = true
         var failures = 0
+        var lastReadiness = ""
         while (!cancelled.get() && SystemClock.elapsedRealtime() < deadline) {
             try {
                 val locked = requireNotNull(getSystemService(KeyguardManager::class.java)).isDeviceLocked
                 val readiness = if (armed && client.isAlive() && deadline - SystemClock.elapsedRealtime() >= 15_000L)
                     runCatching { client.preflight() }.getOrDefault("shell_unavailable") else "not_armed"
+                if (lastReadiness != readiness) {
+                    journal.event("telephony", readiness)
+                    lastReadiness = readiness
+                }
                 val ready = readiness == "ready"
                 val command = bridge.poll(credentials, locked, ready).optJSONObject("command")
                 failures = 0
@@ -193,6 +198,7 @@ class BridgeService : Service() {
                 BridgeRuntime.update(true, "Дзвінок: $code")
             }
         } finally { reporter.shutdownNow() }
+        journal.metric("call_duration_ms", SystemClock.elapsedRealtime() - started)
         runCatching { history.append(CallHistoryEntry(System.currentTimeMillis(),
             (SystemClock.elapsedRealtime() - started) / 1000L, model, result.status, result.summary, local)) }
             .onFailure { journal.failure("history", "save", it) }

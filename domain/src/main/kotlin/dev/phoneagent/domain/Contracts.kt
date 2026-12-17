@@ -47,6 +47,7 @@ interface HistoryRepository {
 interface EventJournal {
     fun event(component: String, code: String)
     fun failure(component: String, code: String, error: Throwable)
+    fun metric(name: String, value: Long) {}
     fun snapshot(): List<String>
 }
 

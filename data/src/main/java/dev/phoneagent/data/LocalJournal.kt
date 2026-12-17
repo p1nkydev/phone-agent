@@ -16,6 +16,11 @@ class LocalJournal(context: Context) : EventJournal {
         }
         append("${safe(component)} ${safe(code)} ${safe(error.javaClass.simpleName)} $frames")
     }
+    override fun metric(name: String, value: Long) {
+        if (name in setOf("input_samples", "output_samples", "peer_turns", "task_replies", "call_duration_ms")) {
+            append("call metric_$name=$value")
+        }
+    }
     private fun safe(value: String): String = if (value.length in 1..120 &&
         value.matches(Regex("[A-Za-z0-9_.:\\-]+")) && !Regex("[0-9]{6,}").containsMatchIn(value)) value else "redacted"
     private fun append(value: String) {

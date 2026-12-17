@@ -67,6 +67,26 @@ class CallRunner(private val telephony: TelephonyGateway, private val engine: Vo
                 }
             }
         }
+        // Only structured counters and fixed status codes enter support logs.
+        result.diagnostics?.let { metrics ->
+            Regex("PCM8k input=(\\d+) output=(\\d+)").find(metrics)?.let { match ->
+                match.groupValues[1].toLongOrNull()?.let { journal.metric("input_samples", it) }
+                match.groupValues[2].toLongOrNull()?.let { journal.metric("output_samples", it) }
+            }
+            for (name in listOf("peer_turns", "task_replies")) {
+                Regex("$name=(\\d+)").find(metrics)?.groupValues?.get(1)?.toLongOrNull()?.let {
+                    journal.metric(name, it)
+                }
+            }
+            val code = metrics.substringBefore(';').trim()
+            if (code in setOf("farewell_not_verified", "direct_audio_8k", "dtmf_not_sent",
+                    "live_network_failed", "realtime_network_failed", "opening_audio_incomplete",
+                    "task_question_not_verified", "live_question_not_verified", "live_opening_audio_incomplete",
+                    "realtime_response_timeout", "inspect_phone_manually") ||
+                code.matches(Regex("(live|realtime)_(http|closed)_[0-9]{3,4}"))) {
+                journal.event("voice", code)
+            }
+        }
         journal.event("call", "end_${result.status}")
         return result
     }
