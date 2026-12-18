@@ -1,4 +1,4 @@
-# Phone Agent 0.5.3
+# Phone Agent 0.5.4
 
 Android companion for a private ChatGPT bridge and SIM calls using the embedded
 local ADB runtime. No separate Shizuku app, desktop or root is needed.
@@ -482,3 +482,12 @@ returns the last checkpoint as an explicitly partial summary, not a successful
 completion. A verified final result survives a failed farewell. No raw call
 audio or transcripts are persisted by this change. Checkpoints cannot recover
 information the model never processed, or results from older app versions.
+
+## Independent hangup (0.5.4)
+
+Both voice transports have a separate `hang_up` function for explicit stop
+requests, refusal, or inability to continue. It preserves the factual partial
+result without marking an unfinished task successful. The call runner always
+stops the owned SIM call after the voice worker returns. Live also recognizes
+a narrow set of direct spoken stop commands as a local fallback and bounds
+farewell playback to 4.5 seconds; it does not wait for another backend answer.

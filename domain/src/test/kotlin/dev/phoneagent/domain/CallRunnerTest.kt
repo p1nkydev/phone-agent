@@ -42,7 +42,8 @@ class CallRunnerTest {
         override fun snapshot() = emptyList<String>()
     }
     private fun run(port: Port, emergency: Boolean = false, unavailable: Boolean = false,
-                    cancelled: Boolean = false, engineFailed: Boolean = false, task: String = "Test"): CallResult {
+                    cancelled: Boolean = false, engineFailed: Boolean = false, task: String = "Test",
+                    voiceResult: CallResult = CallResult("completed", "Test answer")): CallResult {
         val gateway = object : TelephonyGateway {
             override fun connect() = port
             override fun isEmergency(number: String): Boolean {
@@ -65,7 +66,7 @@ class CallRunnerTest {
                         assertEquals("active", port.stateValue)
                         assertEquals(1, port.audioOpens)
                         if (engineFailed) error("engine failure")
-                        return CallResult("completed", "Test answer")
+                        return voiceResult
                     }
                     override fun close() { port.closes++ }
                 }
@@ -97,6 +98,13 @@ class CallRunnerTest {
         assertEquals(1, p.runs)
         assertEquals(1, p.closes)
         assertEquals(1, p.stops)
+    }
+    @Test fun incompleteTaskHangupStillStopsOwnedCall() {
+        val p = Port()
+        val requested = HangupRequest.result(CallProgress(), "peer_request")
+        assertEquals(requested, run(p, voiceResult = requested))
+        assertEquals(1, p.stops)
+        assertEquals("ended", p.stateValue)
     }
     @Test fun voiceFailureStillStops() {
         val p = Port()
