@@ -1,4 +1,4 @@
-# Phone Agent 0.5.2
+# Phone Agent 0.5.3
 
 Android companion for a private ChatGPT bridge and SIM calls using the embedded
 local ADB runtime. No separate Shizuku app, desktop or root is needed.
@@ -472,3 +472,13 @@ Subsequent main APKs can be upgraded in place as long as the signing key and
 application ID remain unchanged. For local builds with the same certificate, set
 `PHONE_AGENT_DEBUG_KEYSTORE` to the absolute path to the retained keystore.
 
+
+## Resilient call results (0.5.3)
+
+Realtime saves a bounded in-memory factual checkpoint before responding to a
+new task reply. Live delegates the equivalent checkpoint during the conversation.
+If the network, audio buffer, or call fails before the final result, the phone
+returns the last checkpoint as an explicitly partial summary, not a successful
+completion. A verified final result survives a failed farewell. No raw call
+audio or transcripts are persisted by this change. Checkpoints cannot recover
+information the model never processed, or results from older app versions.
