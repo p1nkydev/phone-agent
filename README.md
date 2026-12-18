@@ -1,4 +1,4 @@
-# Phone Agent 0.5.1
+# Phone Agent 0.5.2
 
 Android companion for a private ChatGPT bridge and SIM calls using the embedded
 local ADB runtime. No separate Shizuku app, desktop or root is needed.
@@ -57,7 +57,7 @@ Build using JDK 17, Android SDK 35, Gradle wrapper:
 ./gradlew :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Version 0.5.1 retains all four voice model choices, custom introduction,
+Version 0.5.2 retains all four voice model choices, custom introduction,
 optional consent question, arbitrary positive integer call duration in seconds,
 DTMF and existing voice turn timing/farewell. CI signing and the application ID
 remain unchanged.
@@ -68,6 +68,25 @@ keep the current form open. No runtime or receiver is armed automatically at
 boot. On Android 17, trusted Wi-Fi networks can support automatic ADB
 reconnection, but actual on-phone discovery and bootstrap still require
 physical-device validation.
+
+## Faster call opening (0.5.2)
+
+The voice transport starts connecting during ringing. Realtime also configures
+the session then; Live starts its model session only after verified ACTIVE.
+No telephone PCM is read or written and no voice response is requested before
+the call and audio routes are verified. Unanswered/cancelled calls close the
+warmed connection.
+
+The bridge task can start with `[DIRECT] ` for a known human (skip the menu
+classifier) or `[IVR] ` for an expected automated menu. The marker is removed
+from the spoken task. Unmarked tasks use automatic detection. Realtime AUTO
+uses a 500 ms initial VAD silence and restores the usual 1800 ms after the
+opening or DTMF; Live retains its provider-controlled turn detection.
+Silent automatic detection waits 1500 ms instead of 3200 ms, but an explicit
+IVR call retains 3200 ms and post-key transfers retain 12 s. The local voice
+test uses DIRECT. The diagnostic journal includes `answer_to_first_pcm_ms`
+(measured from Telecom's verified ACTIVE state to the first accepted uplink
+write, not the exact time speech becomes audible on the peer's phone).
 
 ---
 

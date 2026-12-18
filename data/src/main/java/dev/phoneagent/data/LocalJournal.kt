@@ -17,7 +17,7 @@ class LocalJournal(context: Context) : EventJournal {
         append("${safe(component)} ${safe(code)} ${safe(error.javaClass.simpleName)} $frames")
     }
     override fun metric(name: String, value: Long) {
-        if (name in setOf("input_samples", "output_samples", "peer_turns", "task_replies", "call_duration_ms")) {
+        if (name in setOf("input_samples", "output_samples", "peer_turns", "task_replies", "call_duration_ms", "answer_to_first_pcm_ms")) {
             append("call metric_$name=$value")
         }
     }

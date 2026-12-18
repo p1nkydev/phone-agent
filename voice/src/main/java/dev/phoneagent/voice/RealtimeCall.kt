@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Paid model connection exists only for a verified active SIM call. API authentication stays on
+ * Network setup can run during ringing, inert until a verified active SIM call. API authentication stays on
  * the device, sent only to api.openai.com over TLS. No PCM, transcript or key is persisted.
  */
 internal class RealtimeCall(
@@ -26,22 +26,22 @@ internal class RealtimeCall(
     model: String,
     private val profile: AssistantProfile,
     private val task: String,
+    private val openingMode: OpeningMode,
     private val cancelled: AtomicBoolean,
     private val deadline: Long,
     private val update: (String) -> Unit
-) {
+) : VoiceCall {
     companion object {
         private const val DEFAULT_MODEL = "gpt-realtime-2.1"
         private const val MAX_BUFFER = 8_000 * 2 * 14
         private const val PLAY_DRAIN_MS = 450L
-        private const val TURN_SILENCE_MS = 1800
-        private const val TURN_GRACE_MS = 350L
     }
     private val modelName = model.takeIf { it in setOf(DEFAULT_MODEL, "gpt-realtime-2.1-mini", "gpt-realtime-1.5") } ?: DEFAULT_MODEL
     private val socketClient = VoiceSocket.newClient()
     private val messages = ArrayBlockingQueue<JSONObject>(256)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var failed: String? = null
+    private val disposed = AtomicBoolean(false)
 
     // All conversation/playback state is owned by the call worker; socket callbacks only
     // enqueue JSON events. A new response is never requested while another is in flight.
@@ -79,7 +79,8 @@ internal class RealtimeCall(
     private var followup: String? = null
     private var questionAttempts = 0
     private var reprompted = false
-    private var navigating = true
+    private var navigating = openingMode != OpeningMode.DIRECT
+    private var fastInitialVad = openingMode == OpeningMode.AUTO
     private var presses = 0
     private var navigationSince = 0L
     private var navigationHeard = false
@@ -97,14 +98,24 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
 
     private fun string(description: String) = JSONObject().put("type", "string").put("description", description)
 
+    private fun turnDetection(silenceMs: Int) = JSONObject()
+        .put("type", "server_vad").put("threshold", 0.5).put("prefix_padding_ms", 300)
+        .put("silence_duration_ms", silenceMs)
+        // No inference is requested by VAD. Native capture starts only after answer.
+        .put("create_response", false).put("interrupt_response", true)
+
+    private fun restoreConversationTiming() {
+        if (!fastInitialVad) return
+        fastInitialVad = false
+        send(event("session.update").put("session", JSONObject().put("type", "realtime")
+            .put("audio", JSONObject().put("input", JSONObject()
+                .put("turn_detection", turnDetection(OpeningTiming.NORMAL_SILENCE_MS))))))
+    }
+
     private fun session(): JSONObject {
         val pcm = JSONObject().put("type", "audio/pcm").put("rate", 24000)
-        val input = JSONObject().put("format", pcm).put("turn_detection", JSONObject()
-            .put("type", "server_vad").put("threshold", 0.5).put("prefix_padding_ms", 300)
-            .put("silence_duration_ms", TURN_SILENCE_MS)
-            // We decide when to create the next response, based on distinct committed
-            // peer items and local playback. Server VAD still detects interruptions.
-            .put("create_response", false).put("interrupt_response", true))
+        val input = JSONObject().put("format", pcm).put("turn_detection",
+            turnDetection(if (fastInitialVad) OpeningTiming.FIRST_SILENCE_MS else OpeningTiming.NORMAL_SILENCE_MS))
         val out = JSONObject().put("format", pcm).put("voice", profile.voice)
         val consent = JSONObject().put("type", "function").put("name", "record_consent")
             .put("description", "Record explicit affirmative consent from the peer after the AI disclosure; never treat consent as the task result.")
@@ -342,6 +353,7 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
                         SystemClock::elapsedRealtime, { Thread.sleep(8) })
                     toolOutput(tool, sent, if (sent) "DTMF queued to telephony uplink; listen for next prompt, not confirmation." else "Key not sent completely; do not retry automatically.")
                     if (sent) {
+                        restoreConversationTiming()
                         presses++
                         gate.resetForTransfer()
                         navigating = true; navigationSince = SystemClock.elapsedRealtime()
@@ -354,7 +366,10 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
                 "begin_conversation" -> {
                     val allowed = navigating && gate.peerTurns > 0
                     toolOutput(tool, allowed, if (allowed) "Human greeting recognized. Start the configured opening." else "Not in menu navigation.")
-                    if (allowed) { navigating = false; gate.resetForTransfer(); captureEnabled = false; lastCommitAt = 0L; lastHandledTurns = 0 }
+                    if (allowed) {
+                        restoreConversationTiming()
+                        navigating = false; gate.resetForTransfer(); captureEnabled = false; lastCommitAt = 0L; lastHandledTurns = 0
+                    }
                     return
                 }
                 "record_consent" -> {
@@ -404,11 +419,14 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (disposed.get()) { webSocket.cancel(); return }
             socket = webSocket
+            if (disposed.get()) { webSocket.cancel(); return }
             runCatching { send(event("session.update").put("session", session())) }
                 .onFailure { failed = "realtime_session_update_failed" }
         }
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (disposed.get()) return
             try {
                 if (text.length > 640_000) { failed = "oversized_realtime_message"; return }
                 if (!messages.offer(JSONObject(text))) failed = "realtime_event_backpressure"
@@ -422,11 +440,17 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
 
     private fun diagnostics() = "PCM8k input=$inputSamples output=$outputSamples; peer_turns=${gate.peerTurns}; task_replies=${gate.taskReplies}; consent=${if (profile.askConsent) gate.consented.toString() else "prior_agreement_mode"}; question=${gate.questionPlayed}; model=$modelName"
 
-    fun run(): CallResult {
+    override fun connect() {
+        check(!disposed.get() && socket == null)
+        val request = Request.Builder().url("wss://api.openai.com/v1/realtime?model=$modelName")
+            .header("Authorization", "Bearer $key").build()
+        socket = socketClient.newWebSocket(request, listener)
+    }
+    override fun connectionFailed() = failed != null
+
+    override fun run(): CallResult {
         try {
-            val request = Request.Builder().url("wss://api.openai.com/v1/realtime?model=$modelName")
-                .header("Authorization", "Bearer $key").build()
-            socket = socketClient.newWebSocket(request, listener)
+            check(remote.state() == "active" && !disposed.get())
             val handshakeDeadline = minOf(deadline, SystemClock.elapsedRealtime() + 15_000L)
             update("connecting_ai")
             while (!ready && failed == null && !cancelled.get() && remote.state() == "active" &&
@@ -436,8 +460,8 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
             if (cancelled.get()) return CallResult("cancelled", "Cancelled during AI connection.")
             if (!ready || failed != null) return CallResult("failed", "Realtime connection failed.", failed ?: "session_timeout")
 
-            captureEnabled = true; navigationSince = SystemClock.elapsedRealtime()
-            update("listening_for_phone_menu")
+            captureEnabled = navigating; navigationSince = SystemClock.elapsedRealtime()
+            if (navigating) update("listening_for_phone_menu") else update("direct_opening")
             var lastStateCheck = 0L
             var state = "active"
             while (!cancelled.get() && failed == null && SystemClock.elapsedRealtime() < deadline) {
@@ -451,6 +475,7 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
                 pending?.let { chunk ->
                     val written = remote.writePcm(chunk)
                     if (written > 0) {
+                        if (outputSamples == 0L) update("first_pcm_written")
                         outputSamples += written / 2
                         response?.let { it.written += written / 2 }
                         lastWrite = now
@@ -486,11 +511,12 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
                 // by response.create after response.done (not during an in-flight response).
                 if (response == null && failed == null && navigating) {
                     when {
-                        gate.peerTurns > lastHandledTurns && !gate.hasPendingSpeech && now - lastCommitAt >= TURN_GRACE_MS -> {
+                        gate.peerTurns > lastHandledTurns && !gate.hasPendingSpeech && now - lastCommitAt >= (if (fastInitialVad) OpeningTiming.FIRST_GRACE_MS else OpeningTiming.NORMAL_GRACE_MS) -> {
                             lastHandledTurns = gate.peerTurns
                             create(Kind.NAVIGATION)
                         }
-                        !navigationHeard && now - navigationSince >= (if (presses == 0) 3200L else 12000L) -> {
+                        !navigationHeard && now - navigationSince >= OpeningTiming.silentWaitMs(openingMode, presses) -> {
+                            restoreConversationTiming()
                             navigating = false; captureEnabled = false; gate.resetForTransfer()
                             lastCommitAt = 0L; lastHandledTurns = 0
                         }
@@ -500,7 +526,7 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
                     create(Kind.DISCLOSURE); update("disclosing_ai")
                 }
                 if (!navigating && captureEnabled && response == null && failed == null &&
-                    !gate.hasPendingSpeech && (lastCommitAt == 0L || now - lastCommitAt >= TURN_GRACE_MS)) {
+                    !gate.hasPendingSpeech && (lastCommitAt == 0L || now - lastCommitAt >= OpeningTiming.NORMAL_GRACE_MS)) {
                     val correction = followup.also { followup = null }
                     when {
                         closingResult != null -> {
@@ -545,9 +571,14 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
             clearQueued()
             messages.clear()
             runCatching { remote.clearOutput() }
-            socket?.cancel(); socket = null
-            socketClient.dispatcher.executorService.shutdown()
-            socketClient.connectionPool.evictAll()
+            close()
         }
+    }
+    override fun close() {
+        if (!disposed.compareAndSet(false, true)) return
+        socket?.cancel(); socket = null
+        messages.clear()
+        socketClient.dispatcher.executorService.shutdown()
+        socketClient.connectionPool.evictAll()
     }
 }

@@ -11,11 +11,18 @@ class CallRunner(private val telephony: TelephonyGateway, private val engine: Vo
                 update: (String) -> Unit): CallResult {
         val deadline = clock.now() + seconds * 1000L
         var attempt = false
+        var voice: PreparedVoice? = null
+        var answerAt: Long? = null
+        val opening = CallOpening.parse(task)
         var result = CallResult("failed", "Call was not verified.")
-        fun stage(code: String) { journal.event("call", code); update(code) }
+        fun stage(code: String) {
+            journal.event("call", code)
+            if (code == "first_pcm_written") answerAt?.let { journal.metric("answer_to_first_pcm_ms", clock.now() - it) }
+            update(code)
+        }
         try {
-            if (seconds < CallPolicy.MIN_SECONDS || !CallPolicy.allowed(number))
-                return CallResult("failed", "Invalid call destination or duration.", "number_or_duration_not_allowed")
+            if (seconds < CallPolicy.MIN_SECONDS || !CallPolicy.allowed(number) || opening.task.isBlank())
+                return CallResult("failed", "Invalid call destination, task or duration.", "number_task_or_duration_not_allowed")
             if (cancelled.get()) return CallResult("cancelled", "Cancelled before dialing.")
             stage("validating_number")
             val emergency = try { telephony.isEmergency(number) } catch (e: Exception) {
@@ -33,6 +40,14 @@ class CallRunner(private val telephony: TelephonyGateway, private val engine: Vo
                 "inspect_phone_manually" -> CallResult("failed", "A phone call may still be active; inspect the Phone app manually.", start)
                 else -> CallResult("failed", "Phone could not dial. No verified result.", start)
             } else {
+                // Dial was accepted; initiate only the network setup, never read/write
+                // PCM or request a spoken response until the shell proves ACTIVE.
+                if (!cancelled.get() && clock.now() < deadline) {
+                    stage("warming_ai")
+                    voice = runCatching {
+                        engine.prepare(client, key, model, profile, opening.task, opening.mode, cancelled, deadline, ::stage)
+                    }.onFailure { journal.failure("voice", "prewarm_failed", it) }.getOrNull()
+                }
                 var state = client.state()
                 while (state == "dialing" && !cancelled.get() && clock.now() < deadline) {
                     clock.sleep(200)
@@ -41,9 +56,16 @@ class CallRunner(private val telephony: TelephonyGateway, private val engine: Vo
                 when {
                     cancelled.get() -> CallResult("cancelled", "Call cancelled.")
                     state == "active" -> {
+                        answerAt = clock.now()
                         stage("opening_audio")
                         if (!client.openAudio()) CallResult("failed", "Verified TELEPHONY audio could not open.", "direct_audio_8k")
-                        else engine.run(client, key, model, profile, task, cancelled, deadline, ::stage)
+                        else if (cancelled.get() || clock.now() >= deadline || client.state() != "active")
+                            CallResult(if (cancelled.get()) "cancelled" else "failed", "Call ended before speech.")
+                        else {
+                            val session = voice ?: engine.prepare(client, key, model, profile, opening.task,
+                                opening.mode, cancelled, deadline, ::stage).also { voice = it }
+                            session.run()
+                        }
                     }
                     state == "no_answer" || state == "dialing" -> CallResult("no_answer", "No verified answer before the deadline.")
                     else -> CallResult("failed", "Could not verify an answered outgoing SIM call.", state)
@@ -54,6 +76,8 @@ class CallRunner(private val telephony: TelephonyGateway, private val engine: Vo
             result = if (cancelled.get()) CallResult("cancelled", "Call cancelled.")
             else CallResult("failed", "Phone call failed before verification.", e.javaClass.simpleName)
         } finally {
+            // Close a warmed connection even on no answer/cancellation/route failure.
+            runCatching { voice?.close() }.onFailure { journal.failure("voice", "close", it) }
             if (attempt) {
                 runCatching { client.stop() }.onFailure { journal.failure("call", "stop", it) }
                 var finalState = runCatching { client.state() }.getOrDefault("inspect_phone_manually")

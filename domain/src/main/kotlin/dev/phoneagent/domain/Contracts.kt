@@ -29,10 +29,18 @@ interface CallAudio {
     fun clearOutput()
 }
 
-/** Native audio stays on the call worker; each provider owns its protocol. */
+/** A connection can be warmed during ringing. Only run() may touch telephone PCM,
+ * and only after a verified active call and verified audio routes.
+ */
+interface PreparedVoice : AutoCloseable {
+    fun run(): CallResult
+    override fun close()
+}
+
 interface VoiceEngine {
-    fun run(audio: CallAudio, key: String, model: String, profile: AssistantProfile, task: String,
-            cancelled: AtomicBoolean, deadline: Long, update: (String) -> Unit): CallResult
+    fun prepare(audio: CallAudio, key: String, model: String, profile: AssistantProfile, task: String,
+                openingMode: OpeningMode, cancelled: AtomicBoolean, deadline: Long,
+                update: (String) -> Unit): PreparedVoice
 }
 
 data class CallHistoryEntry(val timeMillis: Long, val durationSeconds: Long, val model: String,

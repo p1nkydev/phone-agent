@@ -28,10 +28,11 @@ internal class LiveCall(
     private val key: String,
     private val profile: AssistantProfile,
     private val task: String,
+    private val openingMode: OpeningMode,
     private val cancelled: AtomicBoolean,
     private val deadline: Long,
     private val update: (String) -> Unit
-) {
+) : VoiceCall {
     private enum class Phase { NAVIGATION, GREETING, CONSENT, QUESTION, TASK, FAREWELL }
     private data class Chunk(val pcm: ByteArray, val voice: Boolean)
     private val client = VoiceSocket.newClient()
@@ -42,6 +43,8 @@ internal class LiveCall(
     private val calls = linkedMapOf<String, JSONObject>()
     @Volatile private var socket: WebSocket? = null
     @Volatile private var failed: String? = null
+    @Volatile private var connected = false
+    private val disposed = AtomicBoolean(false)
     private var ready = false
     private var closed = false
     private var phase = Phase.GREETING
@@ -174,6 +177,7 @@ internal class LiveCall(
         pending?.let { part ->
             val written = remote.writePcm(part.pcm)
             if (written > 0) {
+                if (outputSamples == 0L) update("first_pcm_written")
                 outputSamples += written / 2
                 if (part.voice) { lastVoiceWrite = now(); phaseVoiceWritten = true }
                 pending = if (written >= part.pcm.size) null else Chunk(part.pcm.copyOfRange(written, part.pcm.size), part.voice)
@@ -306,11 +310,15 @@ internal class LiveCall(
     private fun pump() { repeat(24) { process(events.poll() ?: return) } }
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (disposed.get()) { webSocket.cancel(); return }
             socket = webSocket
-            runCatching { send(event("session.start").put("session", config())) }
-                .onFailure { failed = "live_session_start_failed" }
+            if (disposed.get()) { webSocket.cancel(); return }
+            connected = true
+            // Live may generate autonomously once session.start is sent.
+            // Warm only the socket; create the session after verified answer.
         }
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (disposed.get()) return
             try {
                 if (text.length > 640_000 || !events.offer(JSONObject(text))) failed = "live_event_backpressure"
             } catch (_: Exception) { failed = "live_invalid_event" }
@@ -323,19 +331,32 @@ internal class LiveCall(
 
     private fun diagnostics() = "model=gpt-live-1.1; PCM8k input=$inputSamples output=$outputSamples; phase=$phase; farewell=$farewellPlayed"
 
-    fun run(): CallResult {
+    override fun connect() {
+        check(!disposed.get() && socket == null)
+        socket = client.newWebSocket(Request.Builder().url("wss://api.openai.com/v1/live/sessions")
+            .header("Authorization", "Bearer " + key).build(), listener)
+    }
+    override fun connectionFailed() = failed != null
+
+    override fun run(): CallResult {
         try {
+            check(remote.state() == "active" && !disposed.get())
             update("connecting_ai")
             setPhase(Phase.NAVIGATION)
-            socket = client.newWebSocket(Request.Builder().url("wss://api.openai.com/v1/live/sessions")
-                .header("Authorization", "Bearer " + key).build(), listener)
             val handshake = minOf(deadline, now() + 15_000L)
+            while (!connected && failed == null && !cancelled.get() && now() < handshake &&
+                remote.state() == "active") Thread.sleep(20)
+            if (!connected || failed != null || cancelled.get() || remote.state() != "active" || now() >= handshake)
+                return CallResult(if (cancelled.get()) "cancelled" else "failed",
+                    "Не вдалося підʼєднати GPT-Live.", failed ?: "live_socket_timeout")
+            send(event("session.start").put("session", config()))
             while (!ready && failed == null && !cancelled.get() && now() < handshake && remote.state() == "active") {
                 pump(); Thread.sleep(25)
             }
             if (!ready || failed != null) return CallResult("failed", "Не вдалося підʼєднати GPT-Live.", failed ?: "live_session_timeout")
             phaseAt = now()
-            update("listening_for_phone_menu")
+            if (openingMode == OpeningMode.DIRECT) startOpening()
+            else update("listening_for_phone_menu")
             var lastState = 0L
             var state = "active"
             while (!cancelled.get() && failed == null && !closed && now() < deadline) {
@@ -348,7 +369,7 @@ internal class LiveCall(
                 writeOutput()
                 when (phase) {
                     Phase.NAVIGATION -> {
-                        if (!navigationHeard && t - phaseAt >= (if (presses == 0) 3200L else 12000L)) startOpening()
+                        if (!navigationHeard && t - phaseAt >= OpeningTiming.silentWaitMs(openingMode, presses)) startOpening()
                     }
                     Phase.GREETING -> {
                         if (voiceDrained(t)) {
@@ -403,7 +424,14 @@ internal class LiveCall(
                     if (e?.optString("type") == "session.closed") closed = true
                 }
             }
-            socket?.cancel(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll()
+            close()
         }
+    }
+    override fun close() {
+        if (!disposed.compareAndSet(false, true)) return
+        socket?.cancel(); socket = null
+        events.clear()
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
     }
 }
