@@ -4,29 +4,35 @@ package dev.phoneagent.domain
 data class AssistantProfile(
     val name: String = "Мія",
     val voice: String = "marin",
-    val style: String = "Говори українською невимушено і природно, як знайомий. Використовуй короткі репліки, слухай відповіді, доречно жартуй.",
+    val style: String = DEFAULT_STYLE,
     val opening: String = DEFAULT_OPENING,
     val consentPrompt: String = DEFAULT_CONSENT_PROMPT,
     val askConsent: Boolean = true,
     val maxSeconds: Int = CallPolicy.DEFAULT_SECONDS
 ) {
     companion object {
-        const val DEFAULT_OPENING = "Привіт! Я {name}, AI-помічник Кирила."
-        const val DEFAULT_CONSENT_PROMPT = "Можемо поговорити?"
-        /** v0.3.5 stored optional opening words. Preserve the owner's text exactly. */
+        private const val LEGACY_OPENING = "Привіт! Я {name}, AI-помічник Кирила."
+        private const val LEGACY_STYLE = "Говори українською невимушено і природно, як знайомий. Використовуй короткі репліки, слухай відповіді, доречно жартуй."
+        const val DEFAULT_OPENING = "Вітаю! Це {name}, ШІ-помічник Кирила."
+        const val DEFAULT_CONSENT_PROMPT = "Маєте хвильку?"
+        const val DEFAULT_STYLE = "Природна українська з легким прикарпатським, гуцульським відтінком. Доречні «та», «файно», «ага», «хвильку», «лиш». З незнайомими на «ви», з близькими на «ти», якщо це доречно. Без карикатури, награного акценту та надмірних діалектизмів."
+        fun migrateStyle(saved: String?): String = if (saved == null || saved == LEGACY_STYLE) DEFAULT_STYLE else saved
+        fun migrateConsentPrompt(saved: String?): String = if (saved == null || saved == "Можемо поговорити?") DEFAULT_CONSENT_PROMPT else saved
+        /** Migrate stock legacy text; preserve custom words. */
         fun migrateOpening(legacy: String?): String =
-            legacy?.takeIf { it.isNotBlank() } ?: DEFAULT_OPENING
+            if (legacy == null || legacy == LEGACY_OPENING || legacy.isBlank()) DEFAULT_OPENING else legacy
     }
 
     fun normalized() = copy(
         name = name.trim().take(40).filter { it.isLetterOrDigit() || it in " -'’" }.ifBlank { "Мія" },
         voice = if (voice == "cedar") "cedar" else "marin",
-        style = style.trim().take(800),
-        consentPrompt = consentPrompt.trim().take(160).ifBlank { DEFAULT_CONSENT_PROMPT },
+        style = migrateStyle(style).trim().take(800),
+        opening = if (opening == LEGACY_OPENING) DEFAULT_OPENING else opening,
+        consentPrompt = migrateConsentPrompt(consentPrompt).trim().take(160).ifBlank { DEFAULT_CONSENT_PROMPT },
         maxSeconds = maxSeconds.coerceAtLeast(CallPolicy.MIN_SECONDS)
     )
 
-    /** The user owns the complete opening; there is no mandatory canned sentence. */
+    /** Resolve the editable text. SpokenStyle adds truthful identification when necessary. */
     fun intro(): String = normalized().let { it.opening.replace("{name}", it.name) }
 
     /** An editable permission question is only appended when its separate mode is on. */

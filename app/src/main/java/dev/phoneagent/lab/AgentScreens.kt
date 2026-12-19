@@ -487,8 +487,9 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
             }
         }
         OutlinedTextField(draft.opening, { draft = draft.copy(opening = it) }, label = { Text("Вступне слово") },
-            supportingText = { Text("Твій текст. {name} підставляє ім’я.") }, modifier = Modifier.fillMaxWidth(), enabled = !blocked, minLines = 3)
+            supportingText = { Text("Твій текст. {name} підставляє ім’я. Агент коротко представляється як ШІ.") }, modifier = Modifier.fillMaxWidth(), enabled = !blocked, minLines = 3)
         OutlinedTextField(draft.style, { draft = draft.copy(style = it) }, label = { Text("Стиль розмови") },
+            supportingText = { Text("За замовчуванням — легкий прикарпатський говір.") },
             modifier = Modifier.fillMaxWidth(), enabled = !blocked, minLines = 3)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Запитувати дозвіл на розмову", Modifier.weight(1f))

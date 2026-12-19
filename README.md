@@ -1,4 +1,4 @@
-# Phone Agent 0.5.4
+# Phone Agent 0.5.6
 
 Android companion for a private ChatGPT bridge and SIM calls using the embedded
 local ADB runtime. No separate Shizuku app, desktop or root is needed.
@@ -491,3 +491,7 @@ result without marking an unfinished task successful. The call runner always
 stops the owned SIM call after the voice worker returns. Live also recognizes
 a narrow set of direct spoken stop commands as a local fallback and bounds
 farewell playback to 4.5 seconds; it does not wait for another backend answer.
+
+## Natural Ukrainian speech (0.5.6)
+
+Both voice transports now share a short, truthful AI introduction and natural conversational delivery instructions. The default style has a subtle Carpathian/Hutsul flavor. Legacy stock opening/style values migrate to the new defaults, while custom preferences remain editable. Consent, refusals and task verification are unchanged.
