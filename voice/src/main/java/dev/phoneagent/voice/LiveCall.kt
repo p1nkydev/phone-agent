@@ -69,6 +69,9 @@ internal class LiveCall(
     private var peerSpeechEnd = -1L
     private var peerTranscriptAt = 0L
     private var farewellDeadline = Long.MAX_VALUE
+    private val instructions = LiveInstructions()
+    private var recoveredErrors = 0
+    private var lastApiError = ""
 
     private fun now() = SystemClock.elapsedRealtime()
     private fun event(type: String) = JSONObject().put("type", type).put("event_id", UUID.randomUUID().toString())
@@ -115,7 +118,11 @@ internal class LiveCall(
             "After each substantive task reply, call record_progress with the cumulative factual summary, even if more questions remain. Then direct the voice model to continue; never end solely because progress was saved. Only end_call completed when the app has supplied the task, the peer has answered every requested part, and you can quote a short factual paraphrase. " +
             "If partial and the person wants to continue, ask the voice model to follow up. " + HangupRequest.INSTRUCTIONS + " A request to stop is not a task change, and takes precedence over collecting details. " +
             Dtmf.INSTRUCTIONS + " Authorized task after consent: " + task.take(1200)
-        val openingInstruction = "Listen first. If a menu offers the relevant destination, delegate press_key silently. If a human answers, delegate begin_conversation silently. Do not speak until the app requests it. Task: " + task.take(1200)
+        // Large task, style and custom opening belong in startup context, not in
+        // session.instructions.append (limited to 500 tokens per event).
+        val openingInstruction = "Listen first. If a menu offers the relevant destination, delegate press_key silently. If a human answers, delegate begin_conversation silently. Do not speak until the app requests it. " +
+            "When the app says to begin the configured opening, use these words, omitting any custom words that contradict your AI identity: " +
+            SpokenStyle.opening(profile) + "\nAuthorized task: " + task.take(1200)
         val greeting = JSONObject().put("role", "developer").put("type", "message")
             .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", openingInstruction)))
         return JSONObject().put("model", VoiceModel.LIVE.apiName).put("store", false)
@@ -131,16 +138,15 @@ internal class LiveCall(
         setPhase(if (profile.askConsent) Phase.GREETING else Phase.QUESTION)
         gate.resetForTransfer(); progress.clear(); inputEvidence = false
         update(if (profile.askConsent) "disclosing_ai" else "asking_task")
-        val openingInstruction = if (profile.askConsent)
-            "Say the short truthful opening and permission question, omitting any custom words that contradict your AI identity; no extra boilerplate, then pause. " + SpokenStyle.forProfile(profile) + " Text: " + SpokenStyle.opening(profile)
-        else
-            "Say the short truthful opening below, omitting any custom words that contradict your AI identity, then immediately ask ONE actual task-specific question and listen. " + SpokenStyle.forProfile(profile) + " Opening: " +
-                SpokenStyle.opening(profile) + "\nAuthorized task: " + task.take(1200)
-        instruct(openingInstruction)
+        instruct(if (profile.askConsent) LiveCue.OPEN_WITH_CONSENT else LiveCue.OPEN_WITH_TASK)
     }
 
-    private fun instruct(text: String) = send(event("session.instructions.append")
-        .put("delegation_id", JSONObject.NULL).put("content", text))
+    private fun instruct(cue: LiveCue, retry: Boolean = false) {
+        val payload = event("session.instructions.append")
+            .put("delegation_id", JSONObject.NULL).put("content", cue.text)
+        instructions.sent(payload.getString("event_id"), phase.name, cue, retry)
+        send(payload)
+    }
 
     private fun setPhase(value: Phase) {
         phase = value; phaseAt = now(); phaseTranscript = ""; phaseVoiceWritten = false; lastTextAt = 0
@@ -149,9 +155,7 @@ internal class LiveCall(
     private fun startQuestion() {
         setPhase(Phase.QUESTION); inputEvidence = false
         update("asking_task")
-        instruct("The configured opening and permission question were played. " +
-            (if (profile.askConsent) "Consent has been recorded. " else "Prior agreement mode is active. ") +
-            "Now ask one short actual task-specific question in Ukrainian in the configured conversational style and wait for a new answer. Do not repeat the introduction. Authorized task: " + task.take(1200))
+        instruct(LiveCue.ASK_TASK)
     }
 
     private fun isVoice(pcm: ByteArray): Boolean {
@@ -230,7 +234,7 @@ internal class LiveCall(
         // The Live model can speak directly from commentary; no further backend
         // generation is necessary to terminate a phone call.
         runCatching {
-            instruct("Call termination has been accepted. Say ONLY a short natural Ukrainian goodbye now, in the configured style. Do not ask questions, delegate, or explain limitations. The app will hang up.")
+            instruct(LiveCue.FAREWELL)
             send(event("session.commentary.append").put("delegation_id", JSONObject.NULL)
                 .put("content", "Дякую, гарного дня!"))
         }
@@ -257,7 +261,7 @@ internal class LiveCall(
                 if (sent) {
                     presses++; gate.resetForTransfer(); progress.clear(); inputEvidence = false; navigationHeard = false
                     setPhase(Phase.NAVIGATION); update("navigating_phone_menu")
-                    instruct("Listen silently for the next menu or human; delegate press_key or begin_conversation.")
+                    instruct(LiveCue.NAVIGATE)
                 } else failed = "dtmf_not_sent"
             }
             "begin_conversation" -> {
@@ -311,6 +315,7 @@ internal class LiveCall(
         when (msg.optString("type")) {
             "session.started" -> ready = true
             "session.closed" -> closed = true
+            "session.instructions.appended" -> instructions.acknowledged(msg.optString("client_event_id"))
             "session.output_audio.delta" -> audio(msg.optString("delta"))
             "session.output_transcript.delta" -> {
                 phaseTranscript = (phaseTranscript + msg.optString("delta")).takeLast(3000)
@@ -372,8 +377,26 @@ internal class LiveCall(
                 }
             }
             "error" -> {
-                val code = msg.optJSONObject("error")?.optString("code").orEmpty()
-                failed = "live_error_" + (code.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,64}")) } ?: "unknown")
+                val error = msg.optJSONObject("error")
+                val code = error?.optString("code").orEmpty()
+                val safeCode = code.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,64}")) } ?: "unknown"
+                // Keep diagnostics useful without retaining server messages (which may
+                // contain the owner's text) or peer audio/transcripts.
+                val parameter = error?.optString("param").orEmpty()
+                    .takeIf { it.matches(Regex("[A-Za-z0-9_.]{1,96}")) } ?: "unknown"
+                lastApiError = "$safeCode param=$parameter"
+                val commandId = error?.optString("client_event_id").orEmpty()
+                    .ifBlank { msg.optString("client_event_id") }
+                when (val recovery = instructions.rejected(commandId, phase.name, code)) {
+                    is LiveInstructions.Recovery.Retry -> {
+                        recoveredErrors++
+                        // Only replay a short, non-side-effecting instruction, never
+                        // function calls, audio, DTMF or a purchase/booking operation.
+                        instruct(recovery.cue, retry = true)
+                    }
+                    LiveInstructions.Recovery.Stale -> Unit
+                    LiveInstructions.Recovery.Fatal -> failed = "live_error_" + safeCode
+                }
             }
         }
     }
@@ -400,7 +423,8 @@ internal class LiveCall(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (!closed) failed = "live_closed_" + code }
     }
 
-    private fun diagnostics() = "model=gpt-live-1.1; PCM8k input=$inputSamples output=$outputSamples; phase=$phase; farewell=$farewellPlayed"
+    private fun diagnostics() = "model=gpt-live-1.1; PCM8k input=$inputSamples output=$outputSamples; phase=$phase; farewell=$farewellPlayed; recovered=$recoveredErrors" +
+        (if (lastApiError.isNotEmpty()) "; api_error=$lastApiError" else "")
 
     override fun connect() {
         check(!disposed.get() && socket == null)
@@ -451,7 +475,7 @@ internal class LiveCall(
                         if (voiceDrained(t)) {
                             if (profile.askConsent) {
                                 gate.resetForTransfer(); progress.clear(); inputEvidence = false; setPhase(Phase.CONSENT); update("awaiting_consent")
-                                instruct("Wait for explicit verbal consent. Delegate clear consent or refusal; do not discuss any task yet.")
+                                instruct(LiveCue.WAIT_CONSENT)
                             } else startQuestion()
                         } else if (t - phaseAt > 18_000L) { failed = "live_opening_audio_incomplete"; break }
                     }

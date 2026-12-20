@@ -495,3 +495,13 @@ farewell playback to 4.5 seconds; it does not wait for another backend answer.
 ## Natural Ukrainian speech (0.5.6)
 
 Both voice transports now share a short, truthful AI introduction and natural conversational delivery instructions. The default style has a subtle Carpathian/Hutsul flavor. Legacy stock opening/style values migrate to the new defaults, while custom preferences remain editable. Consent, refusals and task verification are unchanged.
+
+## 0.5.7 — GPT-Live opening stability
+
+The full configured speech style, custom greeting and task remain in startup
+context. In-call phase instructions are fixed and short to stay within Live's
+500-token append limit. A correlated `invalid_value` rejection of a current
+phase instruction permits one retry in the same session; stale instructions
+are not replayed. Audio, tools, dialing and other side effects are never retried
+by this handler. Diagnostics include the sanitized API parameter and recovery
+count; uncorrelated or persistent failures still end safely.
