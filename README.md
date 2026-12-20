@@ -505,3 +505,12 @@ phase instruction permits one retry in the same session; stale instructions
 are not replayed. Audio, tools, dialing and other side effects are never retried
 by this handler. Diagnostics include the sanitized API parameter and recovery
 count; uncorrelated or persistent failures still end safely.
+
+## 0.5.8 — calmer first-person voice and reduced spoken waiting
+
+The default introduction uses the selected AI name and a brief truthful AI
+identification without naming the owner. Existing stock introductions and
+style presets migrate; genuinely custom text is preserved. Both transports
+use concise, calm speech with guidance on Ukrainian lexical stress. Live
+requests fewer progress delegations, delays automatic acknowledgements and
+uses a silent context update to suppress waiting phrases where supported.
