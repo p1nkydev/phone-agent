@@ -26,21 +26,22 @@ class AssistantProfileTest {
 
     @Test fun spokenOpeningAndStyle() {
         val p = AssistantProfile()
-        assertEquals("Я Мія. Зручно поговорити?", SpokenStyle.opening(p))
-        assertEquals("Я Мія.", SpokenStyle.opening(p.copy(opening="", askConsent=false)))
-        assertEquals("Я ШІ на ім’я Мія. Добрий день!", SpokenStyle.opening(p.copy(opening="Добрий день!", askConsent=false)))
+        assertEquals("Мене звати Мія. Я Мія. Зручно поговорити?", SpokenStyle.opening(p))
+        assertEquals("Мене звати Мія.", SpokenStyle.opening(p.copy(opening="", askConsent=false)))
+        assertEquals("Мене звати Мія. Добрий день!", SpokenStyle.opening(p.copy(opening="Добрий день!", askConsent=false)))
         assertEquals(AssistantProfile.DEFAULT_OPENING, p.copy(opening="Привіт! Я {name}, AI-помічник Кирила.").normalized().opening)
         assertEquals("Зручно поговорити?", AssistantProfile.migrateConsentPrompt("Можемо поговорити?"))
         assertEquals(AssistantProfile.DEFAULT_OPENING, p.copy(opening="Вітаю! Це {name}, ШІ-помічник Кирила.").normalized().opening)
         assertEquals("Зручно поговорити?", AssistantProfile.migrateConsentPrompt("Маєте хвильку?"))
-        assertTrue(SpokenStyle.opening(p).contains("ШІ"))
+        assertEquals("Я ШІ.", SpokenStyle.opening(p.copy(opening="Я ШІ.", askConsent=false)))
         assertFalse(SpokenStyle.opening(p).contains("Кирила"))
         assertEquals("Мій стиль", AssistantProfile.migrateStyle("Мій стиль"))
         assertTrue(SpokenStyle.forProfile(p).contains("прикарпатським"))
-        assertEquals(AssistantProfile.DEFAULT_OPENING, p.copy(opening="Вітаю.").normalized().opening)
-        assertEquals(AssistantProfile.DEFAULT_OPENING, AssistantProfile.migrateOpening("Привіт! Я {name}, голосовий ШІ."))
-        assertEquals("Я ШІ на ім’я Аліса.", SpokenStyle.opening(p.copy(name="Аліса", askConsent=false)))
-        assertTrue(SpokenStyle.forProfile(p.copy(name="Аліса")).contains("say exactly «Я ШІ на ім’я Аліса.»"))
+        assertEquals("Вітаю.", p.copy(opening="Вітаю.").normalized().opening)
+        assertEquals(AssistantProfile.DEFAULT_OPENING, AssistantProfile.migrateOpening("Добрий день."))
+        assertEquals("Привіт! Я {name}, голосовий ШІ.", AssistantProfile.migrateOpening("Привіт! Я {name}, голосовий ШІ."))
+        assertEquals("Мене звати Аліса. Я Аліса.", SpokenStyle.opening(p.copy(name="Аліса", askConsent=false)))
+        assertTrue(SpokenStyle.forProfile(p.copy(name="Аліса")).contains("say exactly «Мене звати Аліса.» only if asked"))
     }
 
     @Test fun oldStockStyleMigratesWithoutOverwritingCustomStyle() {
