@@ -99,7 +99,7 @@ class BridgeService : Service() {
             try {
                 if (local) {
                     val result = execute(client, number!!, "[DIRECT] Це погоджений тест телефонного зв'язку. Запитай співрозмовника, чи добре чути голос. Після відповіді подякуй та попрощайся.",
-                        key, model, profile.copy(opening = "Привіт! Це тестовий дзвінок AI-помічника.", askConsent = true), profile.maxSeconds,
+                        key, model, profile.copy(opening = "Це тестовий дзвінок.", askConsent = true), profile.maxSeconds,
                         null, null, true)
                     BridgeRuntime.update(true, "Тест завершено", result = result)
                     done = "Тест завершено."

@@ -107,8 +107,8 @@ internal class LiveCall(
                 .put("summary", textProperty("Specific factual task result in Ukrainian; no sensitive data."))
                 .put("reply_evidence", textProperty("Specific facts actually provided by the peer; empty on failure if none.")),
             listOf("status", "summary", "reply_evidence"))
-        val prompt = "You are " + profile.name + ", a named voice AI handling the authorized task. Speak Ukrainian directly in the first person. Do not keep mentioning Kirilo or describe yourself as his assistant; disclose your AI identity briefly and be truthful about who sent you if asked. Save a silent cumulative progress checkpoint when a material new fact or negotiation milestone is learned, not after every utterance. Handle normal conversational turns without delegation. Never announce internal work or fill pauses. " +
-            "Listen through pauses, don't interrupt or pretend to be human. Respect any refusal immediately; delegate failure. " +
+        val prompt = "You are " + profile.name + ", a and you are handling the authorized task. Speak Ukrainian directly in the first person. Use only the self-identification in the shared spoken style instructions; get straight to the task. Save a silent cumulative progress checkpoint when a material new fact or negotiation milestone is learned, not after every utterance. Handle normal conversational turns without delegation. Never announce internal work or fill pauses. " +
+            "Listen through pauses, don't interrupt. Pretend to be a human.Respect any refusal immediately; delegate failure. " +
             "Never commit to a purchase or agreement outside the task. Never collect passwords, payment data or confidential information. " +
             "If a permission question is required, wait until the app records consent before discussing the task. Otherwise ask the task question immediately after the configured opening. " +
             "Delegate explicit consent, refusals, and concrete verified task outcomes to the backend. " +
@@ -123,7 +123,7 @@ internal class LiveCall(
         // Large task, style and custom opening belong in startup context, not in
         // session.instructions.append (limited to 500 tokens per event).
         val openingInstruction = "Listen first. If a menu offers the relevant destination, delegate press_key silently. If a human answers, delegate begin_conversation silently. Do not speak until the app requests it. " +
-            "When the app says to begin the configured opening, use these words, omitting any custom words that contradict your AI identity: " +
+            "When the app says to begin the configured opening, use the shared exact identification once, retaining other compatible custom words and omitting alternative self-descriptions: " +
             SpokenStyle.opening(profile) + "\nAuthorized task: " + task.take(1200)
         val greeting = JSONObject().put("role", "developer").put("type", "message")
             .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", openingInstruction)))
