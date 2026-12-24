@@ -14,7 +14,7 @@ data class AssistantProfile(
         private const val LEGACY_OPENING = "Привіт! Я {name}, AI-помічник Кирила."
         private const val LEGACY_STYLE = "Говори українською невимушено і природно, як знайомий. Використовуй короткі репліки, слухай відповіді, доречно жартуй."
         private const val PREVIOUS_OPENING = "Вітаю! Це {name}, ШІ-помічник Кирила."
-        private const val PREVIOUS_VOICE_OPENING = "Вітаю."
+        private const val PREVIOUS_VOICE_OPENING = "Добрий день."
         const val DEFAULT_OPENING = "Я {name}."
         const val DEFAULT_CONSENT_PROMPT = "Зручно поговорити?"
         private const val PREVIOUS_STYLE = "Природна українська з легким прикарпатським, гуцульським відтінком. Доречні «та», «файно», «ага», «хвильку», «лиш». З незнайомими на «ви», з близькими на «ти», якщо це доречно. Без карикатури, награного акценту та надмірних діалектизмів."
