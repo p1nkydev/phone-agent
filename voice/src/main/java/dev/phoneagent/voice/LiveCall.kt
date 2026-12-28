@@ -108,7 +108,7 @@ internal class LiveCall(
                 .put("summary", textProperty("Specific factual task result in Ukrainian; no sensitive data."))
                 .put("reply_evidence", textProperty("Specific facts actually provided by the peer; empty on failure if none.")),
             listOf("status", "summary", "reply_evidence"))
-        val prompt = "You are " + profile.name + ", a voice AI handling the authorized task. Speak Ukrainian directly in the first person. Use only the self-identification in the shared spoken style instructions; get straight to the task. Save a silent cumulative progress checkpoint when a material new fact or negotiation milestone is learned, not after every utterance. Handle normal conversational turns without delegation. Never announce internal work or fill pauses. " +
+        val prompt = "You are " + profile.name + ", a voice AI handling the authorized task. Speak Ukrainian directly in the first person. Use only the self-identification in the shared spoken style instructions; get straight to the task. Immediately delegate each substantive answer for a silent cumulative checkpoint before asking follow-ups or saying goodbye. Handle normal conversational turns without delegation. Never announce internal work or fill pauses. " +
             "Listen through pauses, don't interrupt. Never pretend to be human. Respect any refusal immediately; delegate failure. " +
             "Never commit to a purchase or agreement outside the task. Never collect passwords, payment data or confidential information. " +
             "If a permission question is required, wait until the app records consent before discussing the task. Otherwise ask the task question immediately after the configured opening. " +
@@ -480,6 +480,7 @@ internal class LiveCall(
                 val t = now()
                 if (t - lastState > 180L) {
                     state = remote.state(); lastState = t
+                    if (liveCallEnded(state)) return disconnected()
                     if (state != "active") break
                 }
                 if (result == null && peerTranscriptAt > 0 && t - peerTranscriptAt >= 1200L &&
@@ -535,6 +536,11 @@ internal class LiveCall(
             result?.let { return it.copy(diagnostics = (if (farewellPlayed) "" else "farewell_not_verified; ") + diagnostics()) }
             return progress.interrupted("failed", "GPT-Live не отримав підтвердженої відповіді.", (failed ?: state) + "; " + diagnostics())
         } catch (e: Exception) {
+            // Telecom can tear down PCM between state polls. An exception alone
+            // is never evidence that the call ended.
+            if (!cancelled.get() && phase in setOf(Phase.TASK, Phase.FAREWELL) &&
+                runCatching { remote.state() }.getOrNull()?.let(::liveCallEnded) == true
+            ) return disconnected()
             return progress.finish(result, if (cancelled.get()) "cancelled" else "failed",
                 if (cancelled.get()) "Call cancelled." else "Помилка GPT-Live. Завдання не підтверджено.",
                 (failed ?: e.javaClass.simpleName) + "; " + diagnostics())
@@ -553,6 +559,49 @@ internal class LiveCall(
             close()
         }
     }
+    private fun disconnected(): CallResult {
+        val summary = LiveDisconnectSummary(gate, progress, result)
+        if (phase == Phase.TASK && result == null && !cancelled.get()) {
+            // Keep only the existing model session alive. Never execute routing,
+            // DTMF, playback or farewell tools once the phone has disconnected.
+            val until = minOf(deadline, now() + 5000L)
+            fun accept(item: JSONObject) {
+                val id = item.optString("call_id")
+                if (id.isBlank() || !seenCalls.add(id)) return
+                val args = runCatching { JSONObject(item.optString("arguments")) }.getOrNull() ?: return
+                summary.accept(item.optString("name"), args.optString("status"),
+                    args.optString("summary").trim(), args.optString("reply_evidence").trim())
+            }
+            calls.values.forEach { accept(it) }
+            if (summary.outcome == null && !closed && failed == null && now() < until) {
+                runCatching {
+                    send(event("session.instructions.append").put("delegation_id", JSONObject.NULL)
+                        .put("content", "The phone call ended. Stay silent. Immediately delegate a factual summary of actual task answers only. Use end_call completed only if every part was answered, otherwise record_progress. No other actions."))
+                }
+            }
+            while (summary.outcome == null && !cancelled.get() && now() < until) {
+                if (events.isEmpty() && (closed || failed != null)) break
+                val msg = try {
+                    events.poll(40L, TimeUnit.MILLISECONDS) ?: continue
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+                when (msg.optString("type")) {
+                    "session.closed" -> { closed = true; break }
+                    "session.input_transcript.delta" -> process(msg)
+                    "response.event" -> {
+                        val e = msg.optJSONObject("event") ?: continue
+                        if (e.optString("type") != "response.output_item.done") continue
+                        val item = e.optJSONObject("item") ?: continue
+                        if (item.optString("type") == "function_call") accept(item)
+                    }
+                }
+            }
+        }
+        return summary.finish(cancelled.get(), diagnostics())
+    }
+
     override fun close() {
         if (!disposed.compareAndSet(false, true)) return
         socket?.cancel(); socket = null
@@ -588,4 +637,30 @@ internal class LiveNavigation {
     private companion object {
         val menuWords = Regex("""натисн|наберіть|оберіть|очікуйте|залишайтеся на лінії|голосов[ае] пош|нажмите|выберите|press\s|please hold|voicemail""", RegexOption.IGNORE_CASE)
     }
+}
+
+internal fun liveCallEnded(state: String): Boolean =
+    state in setOf("ended", "idle", "disconnected", "stopped")
+
+internal class LiveDisconnectSummary(
+    private val gate: ConversationGate,
+    private val progress: CallProgress,
+    initial: CallResult? = null
+) {
+    var outcome: CallResult? = initial
+        private set
+
+    fun accept(tool: String, status: String, facts: String, evidence: String) {
+        if (outcome != null || tool !in setOf("record_progress", "end_call")) return
+        if (!progress.record(gate, facts, evidence)) return
+        if (tool == "end_call" && status == "completed") {
+            outcome = CallResult("completed", (facts.take(420) + " Відповідь співрозмовника: " + evidence.take(240)).take(700))
+        }
+    }
+
+    fun finish(cancelled: Boolean, diagnostics: String): CallResult = progress.finish(
+        outcome, if (cancelled) "cancelled" else "failed",
+        if (cancelled) "Call cancelled." else "Розмову завершено. Підтвердженого підсумку немає.",
+        "phone_disconnected; $diagnostics"
+    )
 }

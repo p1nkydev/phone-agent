@@ -1,6 +1,9 @@
 package dev.phoneagent.voice
 
+import dev.phoneagent.domain.CallProgress
+import dev.phoneagent.domain.ConversationGate
 import dev.phoneagent.domain.OpeningMode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,5 +41,55 @@ class LiveNavigationTest {
         nav.heard(500, "Для з'єднання нат")
         nav.heard(600, "исніть один")
         assertFalse(nav.shouldOpen(OpeningMode.AUTO, 0, 0, 20000))
+    }
+}
+
+class LiveDisconnectSummaryTest {
+    private val gate = ConversationGate(false)
+    private val progress = CallProgress()
+    private val summary = LiveDisconnectSummary(gate, progress)
+    private val facts = "Зустрічає свято вдома, готує салат."
+
+    private fun reply() {
+        gate.markQuestionPlayed()
+        gate.speechStarted("reply")
+        gate.committed("reply")
+    }
+
+    @Test fun disconnectRequiresKnownTerminalState() {
+        assertTrue(liveCallEnded("ended"))
+        assertTrue(liveCallEnded("idle"))
+        assertFalse(liveCallEnded("active"))
+        assertFalse(liveCallEnded("inspect_phone_manually"))
+        assertFalse(liveCallEnded("unknown"))
+    }
+
+    @Test fun lateVerifiedResultSurvivesMissingFarewell() {
+        reply()
+        summary.accept("end_call", "completed", facts, "Готує салат")
+        val saved = summary.finish(false, "")
+        assertEquals("completed", saved.status)
+        assertTrue(saved.summary.contains(facts))
+        assertEquals("completed", LiveDisconnectSummary(gate, progress, saved).finish(false, "").status)
+        assertEquals("cancelled", summary.finish(true, "").status)
+    }
+
+    @Test fun checkpointIsPartialAndCannotBeOverwrittenByRouting() {
+        reply()
+        summary.accept("record_progress", "", facts, "Готує салат")
+        summary.accept("press_key", "completed", "Неприпустима заміна", "Стороння дія")
+        val saved = summary.finish(false, "")
+        assertEquals("failed", saved.status)
+        assertTrue(saved.summary.contains("Частковий"))
+        assertTrue(saved.summary.contains(facts))
+    }
+
+    @Test fun noReplyCannotBecomeSuccessOrModelError() {
+        gate.markQuestionPlayed()
+        summary.accept("end_call", "completed", facts, "Готує салат")
+        val saved = summary.finish(false, "")
+        assertEquals("failed", saved.status)
+        assertFalse(saved.summary.contains(facts))
+        assertFalse(saved.summary.contains("Помилка GPT-Live"))
     }
 }
