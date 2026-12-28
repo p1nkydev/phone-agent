@@ -81,6 +81,13 @@ class AgentViewModel(private val settings: SettingsRepository, private val histo
         }
     }
     fun message(text: String) = mutable.update { it.copy(message = text) }
+    suspend fun previewVoice(profile: AssistantProfile, model: String) =
+        kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            check(!BridgeRuntime.state.value.running)
+            val key = requireNotNull(settings.apiKey())
+            dev.phoneagent.voice.VoicePreview.play(key, profile, VoiceModel.fromApiName(model))
+        }
+
     fun saveProfile(profile: AssistantProfile, model: String) = change(SettingsChange.ASSISTANT, "Налаштування збережено.") {
         settings.saveAssistant(profile, model)
     }

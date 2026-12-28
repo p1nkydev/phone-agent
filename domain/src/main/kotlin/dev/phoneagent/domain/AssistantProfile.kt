@@ -8,7 +8,10 @@ data class AssistantProfile(
     val opening: String = DEFAULT_OPENING,
     val consentPrompt: String = DEFAULT_CONSENT_PROMPT,
     val askConsent: Boolean = true,
-    val maxSeconds: Int = CallPolicy.DEFAULT_SECONDS
+    val maxSeconds: Int = CallPolicy.DEFAULT_SECONDS,
+    val mood: SpeakingMood = SpeakingMood.DRY,
+    val emotion: Int = mood.energy,
+    val tempo: Int = mood.pace
 ) {
     companion object {
         private const val LEGACY_OPENING = "Привіт! Я {name}, AI-помічник Кирила."
@@ -28,7 +31,9 @@ data class AssistantProfile(
 
     fun normalized() = copy(
         name = name.trim().take(40).filter { it.isLetterOrDigit() || it in " -'’" }.ifBlank { "Мія" },
-        voice = if (voice == "cedar") "cedar" else "marin",
+        voice = voice.takeIf { it in VoiceCatalog.live } ?: "marin",
+        emotion = emotion.coerceIn(0, 4),
+        tempo = tempo.coerceIn(0, 4),
         style = migrateStyle(style).trim().take(800),
         opening = if (opening == LEGACY_OPENING || opening == PREVIOUS_OPENING || opening == PREVIOUS_VOICE_OPENING) DEFAULT_OPENING else opening,
         consentPrompt = migrateConsentPrompt(consentPrompt).trim().take(160).ifBlank { DEFAULT_CONSENT_PROMPT },

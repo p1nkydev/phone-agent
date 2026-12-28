@@ -97,6 +97,9 @@ class BridgeStorage(context: Context) : SettingsRepository, HistoryRepository {
     override fun profile(): AssistantProfile = AssistantProfile(
         name = prefs.getString("assistant_name", null) ?: AssistantProfile().name,
         voice = prefs.getString("assistant_voice", null) ?: AssistantProfile().voice,
+        mood = SpeakingMood.restore(prefs.getString("assistant_mood", null)),
+        emotion = prefs.getInt("assistant_emotion", SpeakingMood.DRY.energy),
+        tempo = prefs.getInt("assistant_tempo", SpeakingMood.DRY.pace),
         style = prefs.getString("assistant_style", null) ?: AssistantProfile().style,
         opening = prefs.getString("assistant_intro_v2", null)
             ?: AssistantProfile.migrateOpening(prefs.getString("assistant_opening", null)),
@@ -107,7 +110,9 @@ class BridgeStorage(context: Context) : SettingsRepository, HistoryRepository {
     override fun saveAssistant(profile: AssistantProfile, model: String) {
         require(VoiceModel.entries.any { it.apiName == model }) { "Invalid model" }
         val p = profile.normalized()
-        check(prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", p.voice)
+        check(prefs.edit().putString("assistant_name", p.name).putString("assistant_voice", VoiceCatalog.select(model, p.voice))
+            .putString("assistant_mood", p.mood.name).putInt("assistant_emotion", p.emotion)
+            .putInt("assistant_tempo", p.tempo)
             .putString("assistant_style", p.style).putString("assistant_intro_v2", p.opening)
             .putString("assistant_consent_prompt", p.consentPrompt)
             .putBoolean("assistant_ask_consent", p.askConsent)
