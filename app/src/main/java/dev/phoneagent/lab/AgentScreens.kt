@@ -1,6 +1,10 @@
 package dev.phoneagent.lab
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import org.koin.android.ext.android.get
+import kotlinx.coroutines.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -32,7 +36,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
 
 private enum class Page(val title: String) {
-    HOME("Phone Agent"), SETTINGS("Налаштування"), CONNECT("Підключення"),
+    HOME("Дзвінки"), HOUSE("Дім"), SETTINGS("Налаштування"), CONNECT("Підключення"),
     PHONE("Доступ до телефону"), ASSISTANT("Асистент"), DIAGNOSTICS("Діагностика"), HISTORY("Історія")
 }
 
@@ -41,7 +45,13 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val setup by vm.state.collectAsStateWithLifecycle()
     val receiver by BridgeRuntime.state.collectAsStateWithLifecycle()
     val shell by ShellRuntime.state.collectAsStateWithLifecycle()
-    var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    val rock = remember { activity.get<RockControl>() }
+    val tabs = listOf(Page.HOME,Page.HOUSE,Page.SETTINGS)
+    val prefs = remember { activity.getSharedPreferences("navigation",0) }
+    var page by rememberSaveable { mutableStateOf(if(activity.intent.getBooleanExtra("home",false) || prefs.getBoolean("house",false)) Page.HOUSE else Page.HOME) }
+    LaunchedEffect(page) {
+        if(page==Page.HOME || page==Page.HOUSE) prefs.edit().putBoolean("house",page==Page.HOUSE).apply()
+    }
     var returnPage by rememberSaveable { mutableStateOf(Page.HOME) }
     fun navigate(next: Page) {
         if (page != next) {
@@ -75,11 +85,16 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-                if (page == Page.HOME) {
+                if (page in tabs) {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { navigate(Page.SETTINGS) }) { Text("Налаштування") }
+                        if(page==Page.HOME) IconButton(onClick={ navigate(Page.HISTORY) }) {
+                            Icon(Icons.Default.DateRange,"Історія дзвінків")
+                        }
+                        if(page==Page.HOUSE) IconButton(onClick={ navigate(Page.CONNECT) }) {
+                            Icon(Icons.Default.Settings,"Підключення ChatGPT")
+                        }
                     }
                 } else AgentTopBar(page.title, !setup.saving, goBack)
                 key(page) {
@@ -135,6 +150,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                     }) { navigate(Page.PHONE) }
                                 }
                             }
+                            Page.HOUSE -> House(rock,activity,setup.paired) { navigate(Page.CONNECT) }
                             Page.SETTINGS -> {
                                 Panel {
                                     MenuRow("Підключення", "ChatGPT та API-ключ") { navigate(Page.CONNECT) }
@@ -158,7 +174,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                             Page.DIAGNOSTICS -> DiagnosticsScreen(setup, receiver, shell, vm, activity)
                             Page.HISTORY -> HistoryScreen(setup, blocked, vm)
                         }
-                        if (setup.message.isNotBlank()) {
+                        if (setup.message.isNotBlank() && page != Page.HOUSE) {
                             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(14.dp)) {
                                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(setup.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -166,6 +182,16 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                 }
                             }
                         }
+                    }
+                }
+                if(page in tabs) NavigationBar(windowInsets=WindowInsets(0,0,0,0),containerColor=MaterialTheme.colorScheme.surface) {
+                    tabs.forEach { tab ->
+                        NavigationBarItem(selected=page==tab,onClick={ navigate(tab) },
+                            icon={ Icon(when(tab) {
+                                Page.HOME -> Icons.Default.Phone
+                                Page.HOUSE -> Icons.Default.Home
+                                else -> Icons.Default.Settings
+                            },null) },label={ Text(tab.title,maxLines=1) })
                     }
                 }
             }
@@ -654,5 +680,146 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         Text(title + " · " + labels[level], style = MaterialTheme.typography.bodyMedium)
         Slider(value = level.toFloat(), onValueChange = { change(it.roundToInt()) },
             valueRange = 0f..4f, steps = 3, enabled = enabled)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun House(rock: RockControl,activity: BridgeActivity,paired: Boolean,connect: ()->Unit) {
+    val ui by rock.ui.collectAsStateWithLifecycle()
+    val receiver by HomeReceiver.active.collectAsStateWithLifecycle()
+    val connection by HomeReceiver.label.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    fun work(block: ()->Unit) { scope.launch(Dispatchers.IO) { block() } }
+    val colors=MaterialTheme.colorScheme
+    val type=MaterialTheme.typography
+    val snap=ui.snapshot
+    var email by rememberSaveable { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var forget by remember { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var fan by rememberSaveable { mutableIntStateOf(0) }
+    var passes by rememberSaveable { mutableIntStateOf(1) }
+    val rooms=snap?.rooms.orEmpty()
+    val names=rooms.map { it.name }
+    val valid=selected.isNotEmpty() && selected.all { name -> names.count { it==name }==1 }
+    LaunchedEffect(rooms) { if(snap!=null && !valid) selected=arrayListOf() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if(ui.paired && !ui.busy && System.currentTimeMillis()-(snap?.at ?: 0L)>30000) work { rock.run() }
+    }
+    if(ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
+    if(!ui.paired) {
+        Panel(true) {
+            RobotArt()
+            Text("Roborock S5 Max",style=type.headlineSmall,fontWeight=FontWeight.SemiBold)
+            Text("Вибирай кімнати тут або проси ChatGPT запустити прибирання. Доступ до дзвінків не потрібен.")
+        }
+        Panel {
+            Text(if(ui.sent) "Перевір пошту" else "Підключити пилосос",style=type.titleLarge)
+            if(ui.sent) {
+                Text("Код надіслано на $email")
+                OutlinedTextField(code,{ code=it.filter(Char::isDigit).take(10) },Modifier.fillMaxWidth(),
+                    label={Text("Код із листа")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),
+                    visualTransformation=PasswordVisualTransformation())
+                Button({ work { rock.verify(code) } },Modifier.fillMaxWidth().heightIn(min=52.dp),enabled=!ui.busy && code.length>=4) { Text("Увійти") }
+                TextButton({ code=""; work { rock.forget() } },enabled=!ui.busy) { Text("Змінити пошту або отримати новий код") }
+            } else {
+                OutlinedTextField(email,{ email=it },Modifier.fillMaxWidth(),singleLine=true,
+                    label={Text("Електронна пошта Roborock")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email))
+                Button({ work { rock.send(email) } },Modifier.fillMaxWidth().heightIn(min=52.dp),enabled=!ui.busy && email.contains("@")) { Text("Отримати код") }
+            }
+            Text("Дані входу передаються Roborock. Сесія зберігається зашифрованою на телефоні.",style=type.bodySmall)
+        }
+        return
+    }
+    Panel(true) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text("Roborock S5 Max",style=type.labelLarge)
+                Text(snap?.title ?: "Стан невідомий",style=type.headlineSmall,fontWeight=FontWeight.Bold)
+                if(snap!=null) {
+                    val time=DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snap.at))
+                    Text("${snap.battery}%  ·  $time",style=type.bodyMedium)
+                    LinearProgressIndicator(progress={snap.battery/100f},modifier=Modifier.padding(top=5.dp).fillMaxWidth(.8f))
+                }
+            }
+            RobotArt()
+            IconButton({ work { rock.run() } },enabled=!ui.busy) { Icon(Icons.Default.Refresh,"Оновити стан") }
+        }
+        if(snap!=null && snap.state !in listOf(3,8)) {
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                if(snap.state!=10) Button({ work { rock.run("pause") } },enabled=!ui.busy) { Text("Пауза") }
+                OutlinedButton({ work { rock.run("stop") } },enabled=!ui.busy) { Text("Стоп") }
+            }
+        }
+        if(snap!=null && snap.state !in listOf(6,8)) OutlinedButton({ work { rock.run("dock") } },enabled=!ui.busy) { Text("На базу") }
+    }
+    if(snap!=null && snap.state in listOf(3,8)) Panel {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("Кімнати",Modifier.weight(1f),style=type.titleLarge,fontWeight=FontWeight.SemiBold)
+            if(names.isNotEmpty()) TextButton({ selected=if(selected.size==names.size) arrayListOf() else ArrayList(names) }) {
+                Text(if(selected.size==names.size) "Скинути" else "Вибрати всі")
+            }
+        }
+        if(names.isEmpty()) Text("Немає підписаних кімнат. Перевір карту в Roborock і підключи акаунт знову.")
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            names.forEach { name ->
+                FilterChip(selected=name in selected,onClick={
+                    selected=ArrayList(if(name in selected) selected-name else selected+name)
+                },label={Text(name)},leadingIcon=if(name in selected) {{ Icon(Icons.Default.Check,null,Modifier.size(18.dp)) }} else null)
+            }
+        }
+        HorizontalDivider()
+        Text("Потужність",style=type.titleMedium)
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Поточна",101 to "Тихо",102 to "Баланс",103 to "Турбо",104 to "Макс.").forEach { (v,title) ->
+                FilterChip(fan==v,{ fan=v },{Text(title)})
+            }
+        }
+        if(fan!=0) Text("Змінить режим і в Roborock.",style=type.bodySmall)
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text("Проходи",Modifier.weight(1f),style=type.titleMedium)
+            (1..3).forEach { n -> FilterChip(passes==n,{ passes=n },{Text("$n×")}) }
+        }
+        Button(onClick={
+            val chosen=selected.toList()
+            val count=passes
+            val power=fan
+            work { rock.run("clean",chosen,count,power,rooms) }
+        },enabled=valid && !ui.busy && !ui.problem && snap.error==0,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
+            Text(when(selected.size) { 0 -> "Вибери кімнати"; 1 -> "Прибрати · ${selected.first()}"; else -> "Прибрати · кімнат вибрано ${selected.size}" })
+        }
+    }
+    Panel {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ChatGPT",style=type.titleMedium)
+                Text(connection,style=type.bodySmall)
+            }
+            if(paired || receiver) Switch(receiver,{ activity.toggleHome(it) })
+            else TextButton(connect) { Text("Підключити") }
+        }
+        Text("Коли ввімкнено, ChatGPT може запитувати стан і назви кімнат та керувати роботом. Приймач працює у фоні до вимкнення або зупинки Android.",style=type.bodySmall)
+    }
+    TextButton({ forget=true },enabled=!ui.busy) { Text("Від’єднати Roborock",color=colors.error) }
+    if(forget) AlertDialog(onDismissRequest={ forget=false },title={Text("Від’єднати Roborock?")},
+        text={Text("Видалити сесію з телефона й вимкнути команди ChatGPT? Поточне прибирання продовжиться.")},
+        confirmButton={ TextButton({ forget=false; activity.toggleHome(false); selected=arrayListOf(); work { rock.forget() } }) { Text("Від’єднати") } },
+        dismissButton={ TextButton({ forget=false }) { Text("Скасувати") } })
+}
+
+@Composable private fun RobotArt() {
+    val ink=MaterialTheme.colorScheme.onPrimaryContainer
+    val accent=MaterialTheme.colorScheme.primary
+    val surface=MaterialTheme.colorScheme.surface
+    androidx.compose.foundation.Canvas(Modifier.size(80.dp)) {
+        val r=size.minDimension*.43f
+        drawCircle(ink.copy(alpha=.12f),r,center.copy(y=center.y+r*.12f))
+        drawCircle(surface,r)
+        drawCircle(ink.copy(alpha=.25f),r,style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        val turret=center.copy(y=center.y-r*.24f)
+        drawCircle(accent,r*.33f,turret)
+        drawCircle(surface,r*.25f,turret)
+        drawLine(accent,center.copy(x=center.x-r*.18f,y=center.y+r*.45f),center.copy(x=center.x+r*.18f,y=center.y+r*.45f),3.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }

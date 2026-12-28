@@ -68,6 +68,10 @@ class BridgeActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) action()
         else { notificationAction = action; notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
+    fun toggleHome(enable: Boolean) {
+        val intent = Intent(this, HomeReceiver::class.java)
+        if (enable) notifications { startForegroundService(intent) } else stopService(intent)
+    }
     fun startReceiver(number: String? = null) = notifications {
         if (BridgeRuntime.state.value.running || vm.state.value.testing ||
             !vm.state.value.loaded || vm.state.value.saving) return@notifications
