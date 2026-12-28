@@ -8,7 +8,7 @@
     <application
         android:name=".PhoneAgentApplication"
         android:allowBackup="false"
-        android:label="Phone Agent"
+        android:label="Personal Agent"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
         <activity android:name=".BridgeActivity" android:exported="true">
@@ -17,6 +17,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".HomeReceiver" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled, visible smart home command receiver for the paired vacuum" />
+        </service>
         <provider android:name=".ReportProvider" android:authorities="${applicationId}.reports" android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started time-limited phone assistant polling and bounded SIM call" />
