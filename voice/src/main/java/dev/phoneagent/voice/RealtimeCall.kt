@@ -119,7 +119,7 @@ Approximate remaining call time: ${((deadline - SystemClock.elapsedRealtime()) /
         val pcm = JSONObject().put("type", "audio/pcm").put("rate", 24000)
         val input = JSONObject().put("format", pcm).put("turn_detection",
             turnDetection(if (fastInitialVad) OpeningTiming.FIRST_SILENCE_MS else OpeningTiming.NORMAL_SILENCE_MS))
-        val out = JSONObject().put("format", pcm).put("voice", profile.voice)
+        val out = JSONObject().put("format", pcm).put("voice", VoiceCatalog.select(modelName, profile.voice))
         val consent = JSONObject().put("type", "function").put("name", "record_consent")
             .put("description", "Record explicit affirmative consent from the peer after the AI disclosure; never treat consent as the task result.")
             .put("parameters", schema(JSONObject().put("consent_evidence", string("Brief paraphrase of the actual affirmative consent heard.")), listOf("consent_evidence")))

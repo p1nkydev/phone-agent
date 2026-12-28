@@ -27,6 +27,9 @@ import dev.phoneagent.domain.*
 import dev.phoneagent.shellruntime.ShellRuntime
 import java.text.DateFormat
 import java.util.Date
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlin.math.roundToInt
 
 private enum class Page(val title: String) {
     HOME("Phone Agent"), SETTINGS("Налаштування"), CONNECT("Підключення"),
@@ -451,9 +454,11 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
 }
 
 private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
-    save = { listOf(it.name, it.voice, it.style, it.opening, it.consentPrompt, it.askConsent, it.maxSeconds) },
+    save = { listOf(it.name, it.voice, it.style, it.opening, it.consentPrompt, it.askConsent, it.maxSeconds, it.mood.name, it.emotion, it.tempo) },
     restore = { AssistantProfile(name = it[0] as String, voice = it[1] as String, style = it[2] as String,
-        opening = it[3] as String, consentPrompt = it[4] as String, askConsent = it[5] as Boolean, maxSeconds = it[6] as Int) }
+        opening = it[3] as String, consentPrompt = it[4] as String, askConsent = it[5] as Boolean, maxSeconds = it[6] as Int,
+        mood = SpeakingMood.restore(it.getOrNull(7) as? String), emotion = it.getOrNull(8) as? Int ?: 0,
+        tempo = it.getOrNull(9) as? Int ?: 1) }
 )
 
 @Composable private fun AssistantScreen(setup: SetupState, blocked: Boolean, vm: AgentViewModel) {
@@ -478,14 +483,10 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), enabled = !blocked,
             singleLine = true, isError = !valid, supportingText = { Text(if (valid) "Будь-яка додатна кількість секунд" else "Введи додатне ціле число") })
     }
+    VoicePanel(draft, model, blocked, setup.hasKey, vm) { draft = it }
     Panel {
         Text("Особистість", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(draft.name, { draft = draft.copy(name = it) }, label = { Text("Ім’я") }, modifier = Modifier.fillMaxWidth(), enabled = !blocked, singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("marin", "cedar").forEach { voice ->
-                FilterChip(draft.voice == voice, { draft = draft.copy(voice = voice) }, label = { Text(voice) }, enabled = !blocked)
-            }
-        }
         OutlinedTextField(draft.opening, { draft = draft.copy(opening = it) }, label = { Text("Вступне слово") },
             supportingText = { Text("Твій текст. {name} підставляє ім’я. Агент коротко представляється як ШІ.") }, modifier = Modifier.fillMaxWidth(), enabled = !blocked, minLines = 3)
         OutlinedTextField(draft.style, { draft = draft.copy(style = it) }, label = { Text("Стиль розмови") },
@@ -498,7 +499,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         if (draft.askConsent) OutlinedTextField(draft.consentPrompt, { draft = draft.copy(consentPrompt = it) },
             label = { Text("Запитання") }, modifier = Modifier.fillMaxWidth(), enabled = !blocked)
         Primary(if (setup.changeInProgress == SettingsChange.ASSISTANT) "Зберігаю…" else "Зберегти",
-            { vm.saveProfile(draft.copy(maxSeconds = seconds!!), model) }, !blocked && valid)
+            { vm.saveProfile(draft.copy(maxSeconds = seconds!!, voice = VoiceCatalog.select(model, draft.voice)), model) }, !blocked && valid)
         if (setup.changeInProgress == SettingsChange.ASSISTANT) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (blocked && !setup.saving) Hint("Зупини приймач, щоб змінити налаштування.")
     }
@@ -565,4 +566,93 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         text = { Text("Локальні результати буде видалено.") },
         confirmButton = { TextButton(onClick = { confirm = false; vm.clearHistory() }) { Text("Очистити") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Скасувати") } })
+}
+
+@Composable private fun VoicePanel(
+    draft: AssistantProfile, model: String, blocked: Boolean, hasKey: Boolean,
+    vm: AgentViewModel, change: (AssistantProfile) -> Unit
+) {
+    val voices = VoiceCatalog.voices(model)
+    val selected = VoiceCatalog.select(model, draft.voice)
+    var picking by remember(model, blocked) { mutableStateOf(false) }
+    var playing by remember(model, draft, blocked) { mutableStateOf(false) }
+    var failed by remember(model, draft) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { playing = false }
+    LaunchedEffect(playing, model, draft, blocked) {
+        if (playing && !blocked) {
+            try {
+                vm.previewVoice(draft, model)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            } finally { playing = false }
+        }
+    }
+    Panel {
+        Text("Голос і манера розмови", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = { picking = true }, enabled = !blocked, modifier = Modifier.fillMaxWidth()) {
+            Text(selected.replaceFirstChar { it.uppercase() })
+            Spacer(Modifier.weight(1f))
+            Text("Обрати з " + voices.size + "  ▾")
+        }
+        if (selected != draft.voice) Hint("Цей голос доступний у GPT-Live. Для обраної моделі буде збережено Marin.")
+        SpeakingMood.entries.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { mood ->
+                    FilterChip(selected = draft.mood == mood, onClick = {
+                        change(draft.copy(mood = mood, emotion = mood.energy, tempo = mood.pace))
+                    }, label = { Text(mood.label) }, enabled = !blocked, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        VoiceLevel("Емоційність", draft.emotion, DeliveryControls.emotions, !blocked) {
+            change(draft.copy(emotion = it))
+        }
+        VoiceLevel("Темп", draft.tempo, DeliveryControls.tempos, !blocked) {
+            change(draft.copy(tempo = it))
+        }
+        FilledTonalButton(onClick = { failed = false; playing = !playing },
+            enabled = !blocked && hasKey, modifier = Modifier.fillMaxWidth()) {
+            Text(if (playing) "Зупинити" else "Прослухати голос")
+        }
+        Hint(if (hasKey) "Зразок без дзвінка та мікрофона. Використовує голосовий API за твоїм тарифом."
+            else "Для прослуховування додай API-ключ.")
+        if (failed) Text("Не вдалося відтворити зразок. Перевір мережу й доступ до моделі.",
+            color = MaterialTheme.colorScheme.error)
+    }
+    if (picking) {
+        var query by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { picking = false }, title = { Text("Обери голос") },
+            confirmButton = { TextButton(onClick = { picking = false }) { Text("Закрити") } },
+            text = {
+                Column {
+                    OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Пошук") })
+                    val matches = voices.filter { it.contains(query.trim(), ignoreCase = true) }
+                    if (matches.isEmpty()) Hint("Голосів не знайдено")
+                    Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                        matches.forEach { voice ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                change(draft.copy(voice = voice))
+                                picking = false
+                            }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected == voice, onClick = null)
+                                Spacer(Modifier.width(12.dp))
+                                Text(voice.replaceFirstChar { it.uppercase() })
+                            }
+                        }
+                    }
+                }
+            })
+    }
+}
+
+@Composable private fun VoiceLevel(
+    title: String, level: Int, labels: List<String>, enabled: Boolean, change: (Int) -> Unit
+) {
+    Column {
+        Text(title + " · " + labels[level], style = MaterialTheme.typography.bodyMedium)
+        Slider(value = level.toFloat(), onValueChange = { change(it.roundToInt()) },
+            valueRange = 0f..4f, steps = 3, enabled = enabled)
+    }
 }

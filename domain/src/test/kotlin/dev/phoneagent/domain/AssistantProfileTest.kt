@@ -60,4 +60,24 @@ class AssistantProfileTest {
         assertEquals(AssistantProfile.DEFAULT_OPENING, AssistantProfile.migrateOpening(""))
         assertEquals("Маю коротке питання.", AssistantProfile.migrateOpening("Маю коротке питання."))
     }
+
+    @Test fun fullCatalogAndRealtimeFallback() {
+        assertEquals(48, VoiceCatalog.live.distinct().size)
+        VoiceCatalog.live.forEach {
+            assertEquals(it, AssistantProfile(voice = it).normalized().voice)
+            assertEquals(it, VoiceCatalog.select(VoiceModel.LIVE.apiName, it))
+        }
+        assertEquals("marin", VoiceCatalog.select(VoiceModel.CLASSIC.apiName, "yomna"))
+        assertEquals("cedar", VoiceCatalog.select(VoiceModel.QUALITY.apiName, "cedar"))
+    }
+
+    @Test fun settingsAreBoundedAndReachSpeechPrompt() {
+        val p = AssistantProfile(emotion = -1, tempo = 99).normalized()
+        assertEquals(0, p.emotion)
+        assertEquals(4, p.tempo)
+        assertEquals(SpeakingMood.DRY, SpeakingMood.restore("missing"))
+        assertEquals(4, SpeakingMood.entries.map { SpokenStyle.forProfile(AssistantProfile(mood = it)) }.distinct().size)
+        assertTrue(SpokenStyle.forProfile(p).contains("almost flat"))
+        assertTrue(SpokenStyle.forProfile(p).contains("fast but clearly articulated"))
+    }
 }
