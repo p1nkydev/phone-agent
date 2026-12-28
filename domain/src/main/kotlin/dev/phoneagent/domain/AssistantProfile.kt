@@ -21,8 +21,9 @@ data class AssistantProfile(
         const val DEFAULT_OPENING = "Я {name}."
         const val DEFAULT_CONSENT_PROMPT = "Зручно поговорити?"
         private const val PREVIOUS_STYLE = "Природна українська з легким прикарпатським, гуцульським відтінком. Доречні «та», «файно», «ага», «хвильку», «лиш». З незнайомими на «ви», з близькими на «ти», якщо це доречно. Без карикатури, награного акценту та надмірних діалектизмів."
-        const val DEFAULT_STYLE = "Спокійна розмовна українська з легким прикарпатським відтінком. Нейтральна інтонація, короткі репліки, чіткі природні наголоси. Без вигуків, надмірної привітності, слів-паразитів і повторюваних пауз."
-        fun migrateStyle(saved: String?): String = if (saved == null || saved == LEGACY_STYLE || saved == PREVIOUS_STYLE) DEFAULT_STYLE else saved
+        const val DEFAULT_STYLE = "Розмовна українська з легким прикарпатським відтінком. Короткі репліки, природні наголоси, без слів-паразитів."
+        private const val OLD_NEUTRAL_STYLE = "Спокійна розмовна українська з легким прикарпатським відтінком. Нейтральна інтонація, короткі репліки, чіткі природні наголоси. Без вигуків, надмірної привітності, слів-паразитів і повторюваних пауз."
+        fun migrateStyle(saved: String?): String = if (saved == null || saved == LEGACY_STYLE || saved == PREVIOUS_STYLE || saved == OLD_NEUTRAL_STYLE) DEFAULT_STYLE else saved
         fun migrateConsentPrompt(saved: String?): String = if (saved == null || saved == "Можемо поговорити?" || saved == "Маєте хвильку?") DEFAULT_CONSENT_PROMPT else saved
         /** Migrate stock legacy text; preserve custom words. */
         fun migrateOpening(legacy: String?): String =

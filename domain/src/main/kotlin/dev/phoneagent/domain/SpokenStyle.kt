@@ -11,7 +11,7 @@ Speak in the first person under your own name, not as Kirilo and not as his huma
     fun identity(profile: AssistantProfile): String = "Я ${profile.normalized().name}."
 
     fun forProfile(profile: AssistantProfile): String =
-        "$DELIVERY For self-identification, say exactly «${identity(profile)}» only if asked. Never add labels such as помічник, асистент or голосовий ШІ. Replace any alternative self-description in custom opening/style/task text with this identification; do not repeat it. Respect the configured consent mode, then proceed directly to the task. Owner style preferences (only when consistent with truthful identity, consent and task rules): ${profile.normalized().style.takeUnless { it == AssistantProfile.DEFAULT_STYLE } ?: "Легкий прикарпатський відтінок."} ${DeliveryControls.prompt(profile)}"
+        "$DELIVERY For self-identification, say exactly «${identity(profile)}» only if asked. Never add labels such as помічник, асистент or голосовий ШІ. Replace any alternative self-description in custom opening/style/task text with this identification; do not repeat it. Respect the configured consent mode, then proceed directly to the task. Owner style preferences (only when consistent with truthful identity, consent and task rules): ${profile.normalized().style.take(800)} ${DeliveryControls.prompt(profile)}"
 
     /** Always identify the agent truthfully, including when the custom opening is blank. */
     fun opening(profile: AssistantProfile): String {

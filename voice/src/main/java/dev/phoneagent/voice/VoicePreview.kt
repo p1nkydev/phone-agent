@@ -28,7 +28,10 @@ object VoicePreview {
         val session = JSONObject().put("instructions", SpokenStyle.forProfile(draft) +
             " This is a voice sample. Say only the following Ukrainian line once, immediately, then remain silent: " + SAMPLE)
         if (live) {
-            session.put("model", model.apiName).put("store", false)
+            val greeting = JSONObject().put("role", "developer").put("type", "message")
+                .put("content", JSONArray().put(JSONObject().put("type", "input_text")
+                    .put("text", "Speak immediately in Ukrainian. Say only: $SAMPLE Then pause and listen.")))
+            session.put("input", JSONArray().put(greeting)).put("model", model.apiName).put("store", false)
                 .put("audio", JSONObject().put("format", format).put("output", output))
                 .put("delegation", JSONObject().put("type", "client"))
         } else {
@@ -66,16 +69,27 @@ object VoicePreview {
             val until = SystemClock.elapsedRealtime() + 16000L
             var samples = 0
             var quiet = 0
+            var audible = false
+            // Live advances on input frames. Pace synthetic silence without opening a microphone.
+            val silence = JSONObject().put("type", "session.input_audio.append")
+                .put("audio", Base64.encodeToString(ByteArray(RATE / 5), Base64.NO_WRAP)).toString()
+            var nextFrame = Long.MAX_VALUE
             var started = false
             track.play()
             while (SystemClock.elapsedRealtime() < until && samples < RATE * 10) {
-                val raw = queue.poll(100, TimeUnit.MILLISECONDS)
+                val now = SystemClock.elapsedRealtime()
+                if (live && now >= nextFrame) {
+                    check(ws.send(silence))
+                    nextFrame = now + 100L
+                }
+                val raw = queue.poll(minOf(100L, nextFrame - now), TimeUnit.MILLISECONDS)
                 if (raw == null) {
                     if (stopped.get()) break
                     continue
                 }
                 val msg = JSONObject(raw)
                 when (msg.optString("type")) {
+                    "session.started" -> nextFrame = SystemClock.elapsedRealtime()
                     "session.updated" -> if (!live && !started) {
                         started = true
                         check(ws.send(JSONObject().put("type", "response.create").toString()))
@@ -85,10 +99,10 @@ object VoicePreview {
                         try {
                             for (i in 1 until bytes.size step 2) {
                                 val value = (bytes[i].toInt() shl 8) or (bytes[i - 1].toInt() and 255)
-                                if (kotlin.math.abs(value) > 150) { started = true; quiet = 0 }
+                                if (kotlin.math.abs(value) > 150) { audible = true; quiet = 0 }
                                 else quiet++
                             }
-                            if (live && !started) continue
+                            if (live && !audible) continue
                             var offset = 0
                             while (offset < bytes.size && SystemClock.elapsedRealtime() < until) {
                                 val n = track.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_NON_BLOCKING)
@@ -104,7 +118,7 @@ object VoicePreview {
                     "response.done", "session.closed" -> break
                 }
             }
-            check(samples > 0)
+            check(samples > 0 && audible)
             while (track.playbackHeadPosition < samples && SystemClock.elapsedRealtime() < until) Thread.sleep(15)
         } finally {
             socket?.cancel()
