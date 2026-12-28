@@ -31,6 +31,7 @@ import dev.phoneagent.domain.*
 import dev.phoneagent.shellruntime.ShellRuntime
 import java.text.DateFormat
 import java.util.Date
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
@@ -166,7 +167,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                     HorizontalDivider()
                                     MenuRow("Робота у фоні", "Налаштування батареї Android") { activity.batterySettings() }
                                 }
-                                Hint("Phone Agent ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}")
+                                Hint("Personal Agent ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}")
                             }
                             Page.CONNECT -> ConnectionScreen(setup, blocked, vm, activity)
                             Page.PHONE -> PhoneScreen(shell, blocked, activity)
@@ -448,7 +449,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
             if (!shell.paired) {
                 Hint("Увімкни Wireless debugging у параметрах розробника. Відкрий сполучення за кодом.")
                 Primary("Сполучити пристрій", { activity.pairNotification() }, enabled)
-                Hint("Не закривай діалог Android. У сповіщенні Phone Agent введи лише 6 цифр коду. Порт знайдемо та запустимо доступ автоматично.")
+                Hint("Не закривай діалог Android. У сповіщенні Personal Agent введи лише 6 цифр коду. Порт знайдемо та запустимо доступ автоматично.")
             } else {
                 Primary("Запустити доступ", { ShellRuntime.startAuto(activity) }, enabled)
                 Hint("Зазвичай достатньо увімкненого Wireless debugging та Wi-Fi. Код і порт повторно не потрібні.")
@@ -706,6 +707,17 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if(ui.paired && !ui.busy && System.currentTimeMillis()-(snap?.at ?: 0L)>30000) work { rock.run() }
     }
+    LaunchedEffect(ui.paired,activity) {
+        if(ui.paired) activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while(isActive) {
+                delay(15000)
+                val current=rock.ui.value
+                val last=current.snapshot ?: continue
+                if(!current.busy && !current.problem && last.state !in listOf(3,8) &&
+                    System.currentTimeMillis()-last.at>=14000) withContext(Dispatchers.IO) { rock.run() }
+            }
+        }
+    }
     if(ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
     if(!ui.paired) {
@@ -740,6 +752,14 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
                 if(snap!=null) {
                     val time=DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snap.at))
                     Text("${snap.battery}%  ·  $time",style=type.bodyMedium)
+                    val mode = when(snap.fan) {
+                        101 -> "Тихо"
+                        102 -> "Баланс"
+                        103 -> "Турбо"
+                        104 -> "Макс."
+                        else -> null
+                    }
+                    if(mode!=null) Text("Потужність · $mode",style=type.labelMedium)
                     LinearProgressIndicator(progress={snap.battery/100f},modifier=Modifier.padding(top=5.dp).fillMaxWidth(.8f))
                 }
             }
@@ -787,7 +807,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
             val power=fan
             work { rock.run("clean",chosen,count,power,rooms) }
         },enabled=valid && !ui.busy && !ui.problem && snap.error==0,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
-            Text(when(selected.size) { 0 -> "Вибери кімнати"; 1 -> "Прибрати · ${selected.first()}"; else -> "Прибрати · кімнат вибрано ${selected.size}" })
+            Text(when(selected.size) { 0 -> "Вибери кімнати"; 1 -> "Прибрати · ${selected.first()}"; else -> "Прибрати · вибрано ${selected.size}" })
         }
     }
     Panel {
@@ -799,7 +819,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
             if(paired || receiver) Switch(receiver,{ activity.toggleHome(it) })
             else TextButton(connect) { Text("Підключити") }
         }
-        Text("Коли ввімкнено, ChatGPT може запитувати стан і назви кімнат та керувати роботом. Приймач працює у фоні до вимкнення або зупинки Android.",style=type.bodySmall)
+        Text("Дозволяє ChatGPT бачити стан і назви кімнат та керувати роботом. Фоновий приймач використовує заряд батареї. Android може призупинити його.",style=type.bodySmall)
     }
     TextButton({ forget=true },enabled=!ui.busy) { Text("Від’єднати Roborock",color=colors.error) }
     if(forget) AlertDialog(onDismissRequest={ forget=false },title={Text("Від’єднати Roborock?")},

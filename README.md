@@ -1,4 +1,26 @@
-# Phone Agent 0.5.6
+# Personal Agent 0.6.0
+
+## Дім · Roborock S5 Max
+
+Open Дім, request an email code and sign in to Roborock. Use the refresh
+control to check the current battery and room list. Select named rooms,
+power and 1–3 passes. Choosing a new power changes the robot's setting.
+To refresh names after editing rooms, disconnect and reconnect Roborock.
+
+The optional ChatGPT switch requires pairing with the private bridge (0.4.0+).
+The Android service polls every 12 seconds while enabled, independently
+of the call receiver. No OpenAI key or ADB is required for home controls.
+Device sleep, network loss or Android process termination may interrupt
+delivery. Re-enable after reboot. Commands expire before claim after 45s.
+If confirmation is lost, refresh state before trying another action.
+
+Roborock uses an unofficial cloud protocol. Only one S5 Max in the account
+is supported. Robot credentials remain encrypted with Android Keystore on
+the phone. The private bridge receives room names, selections and status.
+Protocol reference and synthetic test fixture: python-roborock 7.41.0.
+Test on a real robot before relying on remote control.
+
+## Phone Agent
 
 Android companion for a private ChatGPT bridge and SIM calls using the embedded
 local ADB runtime. No separate Shizuku app, desktop or root is needed.

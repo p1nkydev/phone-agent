@@ -100,8 +100,12 @@ internal class RockControl(context: Context) {
                 }
                 else -> throw RockIssue("Невідома команда.")
             }
-            if(action!="status") Thread.sleep(700)
-            val s=status()
+            if(action!="status") Thread.sleep(1200)
+            var s=status()
+            if(action=="clean" && s.optInt("state") in listOf(3,8)) {
+                Thread.sleep(1700)
+                s=status()
+            }
             RockUi(true,snapshot=Snapshot(s.getInt("state"),s.getInt("battery"),s.optInt("error_code"),
                 s.optInt("fan_power"),rooms),hint=if(action=="status") "" else "Робот підтвердив команду")
         }
