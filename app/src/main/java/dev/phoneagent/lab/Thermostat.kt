@@ -8,7 +8,7 @@ internal data class TempRange(val factor:Int,val min:Int,val max:Int,val step:In
     fun degrees(raw:Int) = raw.toDouble()/factor
 }
 
-internal data class Zone(val id:String,val name:String,val online:Boolean,val current:Double?,
+internal data class HeatingZone(val id:String,val name:String,val online:Boolean,val current:Double?,
     val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String) {
     fun allows(raw:Int) = online && reason.isEmpty() && range!=null && range.valid(raw)
     fun command(raw:Int):JSONArray {
@@ -16,7 +16,7 @@ internal data class Zone(val id:String,val name:String,val online:Boolean,val cu
         return JSONArray().put(JSONObject().put("code","temp_set").put("value",raw))
     }
 }
-internal data class Floors(val zones:List<Zone> = emptyList(),val busy:Boolean=false,
+internal data class Floors(val zones:List<HeatingZone> = emptyList(),val busy:Boolean=false,
     val message:String="",val failed:Boolean=false,val at:Long=0,val other:String="")
 
 internal fun degreesLabel(n:Double?) = if(n==null) "—" else String.format(Locale.UK,"%.1f",n).replace('.',',')+"°"
@@ -41,7 +41,7 @@ private fun JSONObject.range():TempRange? {
 }
 
 internal fun parseZone(id:String,name:String,category:String,online:Boolean,
-    values:Map<String,Any?>,spec:JSONObject):Zone {
+    values:Map<String,Any?>,spec:JSONObject):HeatingZone {
     val currentSpec=spec.field("status","temp_current")
     val targetSpec=spec.field("status","temp_set")
     val writeSpec=spec.field("functions","temp_set")
@@ -69,5 +69,5 @@ internal fun parseZone(id:String,name:String,category:String,online:Boolean,
         append("\nДатчик $currentSpec\nЦіль $targetSpec\nЗапис $writeSpec")
     }
     val viewRange=if(reason.isEmpty()) range else targetSpec?.range() ?: range
-    return Zone(id,name,online,current,target?.takeIf { viewRange?.valid(it)==true },viewRange,reason,info)
+    return HeatingZone(id,name,online,current,target?.takeIf { viewRange?.valid(it)==true },viewRange,reason,info)
 }

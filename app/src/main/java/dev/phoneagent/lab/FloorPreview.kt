@@ -19,9 +19,9 @@ import java.util.Date
     val scope=rememberCoroutineScope()
     val type=MaterialTheme.typography
     val colors=MaterialTheme.colorScheme
-    var edit by remember { mutableStateOf<Zone?>(null) }
+    var edit by remember { mutableStateOf<HeatingZone?>(null) }
     var details by remember { mutableStateOf(false) }
-    fun refresh(zone:Zone?=null,raw:Int?=null) {
+    fun refresh(zone:HeatingZone?=null,raw:Int?=null) {
         scope.launch(Dispatchers.IO) { control.loadFloors(zone,raw) }
     }
     if (!account.paired) {

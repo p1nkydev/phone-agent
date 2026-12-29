@@ -150,20 +150,20 @@ internal object Sharing {
         }.distinctBy { it.getString("id") }
     }
 
-    private fun readZone(s:JSONObject,d:JSONObject):Zone {
+    private fun readZone(s:JSONObject,d:JSONObject):HeatingZone {
         val id=d.getString("id")
         require(id.matches(Regex("[a-zA-Z0-9_-]+")))
         val spec=runCatching { JSONObject(call(s,"/v1.1/m/life/$id/specifications")) }.getOrDefault(JSONObject())
         return parseZone(id,d.getString("name").trim(),d.optString("category"),available(d)==true,props(d),spec)
     }
 
-    fun floors(s:JSONObject,expected:Zone?,raw:Int?):Floors {
+    fun floors(s:JSONObject,expected:HeatingZone?,raw:Int?):Floors {
         val all=devices(s).filter { it.optString("category")!="dj" }
         val candidates=all.filter { it.optString("category")=="wk" || "temp_set" in props(it) }
         val other=(all-candidates.toSet()).joinToString("\n") {
             it.optString("category")+" · "+props(it).keys.sorted().joinToString()
         }
-        fun snapshot(zones:List<Zone>,msg:String="",failed:Boolean=false) =
+        fun snapshot(zones:List<HeatingZone>,msg:String="",failed:Boolean=false) =
             Floors(zones.sortedBy { it.name },message=msg,failed=failed,at=System.currentTimeMillis(),other=other)
         if (expected==null) return snapshot(candidates.map { readZone(s,it) })
         val id=expected.id

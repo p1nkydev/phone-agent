@@ -100,7 +100,7 @@ class LightTest {
         assertFalse(lamp.copy(level=null).canDim())
     }
 
-    private fun zone(online:Boolean=true,mode:String="manual",category:String="wk",scale:Int=1):Zone {
+    private fun zone(online:Boolean=true,mode:String="manual",category:String="wk",scale:Int=1):HeatingZone {
         val limits=org.json.JSONObject("""{"unit":"℃","scale":$scale,"min":50,"max":350,"step":5}""")
         fun field(code:String,values:org.json.JSONObject)=org.json.JSONObject().put("type","Integer").put("code",code).put("values",values.toString())
         val target=field("temp_set",limits)

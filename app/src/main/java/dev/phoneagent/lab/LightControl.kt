@@ -159,7 +159,7 @@ internal class LightControl(context:Context) {
         return next
     }
     val floors=MutableStateFlow(Floors())
-    @Synchronized fun loadFloors(expected:Zone?=null,raw:Int?=null) {
+    @Synchronized fun loadFloors(expected:HeatingZone?=null,raw:Int?=null) {
         if (!vault.paired) return
         floors.value=floors.value.copy(busy=true,message="",failed=false)
         floors.value=try {
