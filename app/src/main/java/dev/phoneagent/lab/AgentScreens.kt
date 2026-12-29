@@ -38,7 +38,7 @@ import kotlin.math.roundToInt
 
 private enum class Page(val title: String) {
     HOME("Дзвінки"), HOUSE("Дім"), SETTINGS("Налаштування"), CONNECT("Підключення"),
-    PHONE("Доступ до телефону"), ASSISTANT("Асистент"), DIAGNOSTICS("Діагностика"), HISTORY("Історія")
+    LIGHT_SETTINGS("Smart Life"), PHONE("Доступ до телефону"), ASSISTANT("Асистент"), DIAGNOSTICS("Діагностика"), HISTORY("Історія")
 }
 
 @Composable
@@ -152,24 +152,28 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                 }
                             }
                             Page.HOUSE -> {
-                                var lightTab by rememberSaveable { mutableStateOf(prefs.getBoolean("lights",false)) }
+                                var section by rememberSaveable { mutableStateOf(prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0)) }
                                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(28.dp)).padding(4.dp)) {
-                                    listOf("Прибирання","Світло").forEachIndexed { i,label ->
-                                        val chosen=lightTab==(i==1)
-                                        Surface(onClick={ lightTab=i==1; prefs.edit().putBoolean("lights",lightTab).apply() },
+                                    listOf("Прибирання","Світло","Підлога").forEachIndexed { i,label ->
+                                        val chosen=section==i
+                                        Surface(onClick={ section=i; prefs.edit().putInt("house_tab",section).apply() },
                                             modifier=Modifier.weight(1f),shape=RoundedCornerShape(24.dp),
                                             color=if(chosen) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent) {
                                             Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
-                                                Text(label,fontWeight=if(chosen) FontWeight.Bold else FontWeight.Normal)
+                                                Text(label,style=MaterialTheme.typography.labelLarge,fontWeight=if(chosen) FontWeight.Bold else FontWeight.Normal)
                                             }
                                         }
                                     }
                                 }
-                                if(lightTab) LightScreen(remember { activity.get<LightControl>() },activity,setup.paired) { navigate(Page.CONNECT) }
+                                if(section==2) FloorPreview()
+                                else if(section==1) LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                 else House(rock,activity,setup.paired) { navigate(Page.CONNECT) }
                             }
+                            Page.LIGHT_SETTINGS -> LightSettings(remember { activity.get<LightControl>() },activity,setup.paired) { navigate(Page.CONNECT) }
                             Page.SETTINGS -> {
                                 Panel {
+                                    MenuRow("Smart Life", "Мобільна мережа, доступ і діагностика") { navigate(Page.LIGHT_SETTINGS) }
+                                    HorizontalDivider()
                                     MenuRow("Підключення", "ChatGPT та API-ключ") { navigate(Page.CONNECT) }
                                     HorizontalDivider()
                                     MenuRow("Доступ до телефону", if (shell.running) "Активний" else "Налаштувати Android") { navigate(Page.PHONE) }
