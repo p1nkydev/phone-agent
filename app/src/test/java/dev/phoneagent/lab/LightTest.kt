@@ -176,4 +176,19 @@ class LightTest {
         temps.put(3,org.json.JSONObject.NULL)
         assertThrows(Exception::class.java) { parseWeather(data,1800000) }
     }
+
+    @Test fun humidityReadsSensorOnlyAndHandlesScale() {
+        val spec=org.json.JSONObject("""{"status":[{"code":"humidity_current","type":"Integer","values":{"scale":1,"unit":"%RH","min":0,"max":1000}}]}""")
+        val status=mapOf("humidity_current" to 435,"humidity_set" to 70)
+        val zone=parseZone("a","Спальня","wk",true,status,spec)
+        assertEquals("43,5%",humidityLabel(zone.humidity))
+        assertNull(parseZone("a","Спальня","wk",false,status,spec).humidity)
+        assertTrue(zone.diagnostic.contains("humidity_current = 435"))
+        assertEquals("23%",humidityLabel(relativeHumidity(mapOf("humidity_value" to 23),org.json.JSONObject())))
+        assertEquals("100%",humidityLabel(relativeHumidity(mapOf("va_humidity" to "100"),org.json.JSONObject())))
+        assertNull(relativeHumidity(mapOf("humidity_set" to 50),spec))
+        assertNull(relativeHumidity(mapOf("humidity_current" to 1001),spec))
+        assertNull(relativeHumidity(mapOf("humidity_current" to -1),spec))
+        assertNull(relativeHumidity(mapOf("humidity_current" to "NaN"),spec))
+    }
 }

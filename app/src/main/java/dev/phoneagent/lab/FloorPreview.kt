@@ -72,6 +72,23 @@ import androidx.compose.ui.text.font.FontWeight
         Column {
             Text("Зараз",style=type.labelMedium,color=colors.onSurfaceVariant)
             Text(now,style=type.headlineMedium,fontWeight=FontWeight.SemiBold)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp),
+                modifier=Modifier.semantics(mergeDescendants=true) {
+                    contentDescription="Вологість повітря · "+(zone.humidity?.let { humidityLabel(it) }?:"немає даних")
+                }) {
+                val tint=if(zone.humidity!=null) accent else colors.onSurfaceVariant
+                androidx.compose.foundation.Canvas(Modifier.size(14.dp)) {
+                    val drop=androidx.compose.ui.graphics.Path().apply {
+                        moveTo(size.width*.5f,size.height*.03f)
+                        cubicTo(size.width*.4f,size.height*.2f,size.width*.13f,size.height*.43f,size.width*.13f,size.height*.6f)
+                        cubicTo(size.width*.13f,size.height*1.08f,size.width*.87f,size.height*1.08f,size.width*.87f,size.height*.6f)
+                        cubicTo(size.width*.87f,size.height*.43f,size.width*.6f,size.height*.2f,size.width*.5f,size.height*.03f)
+                        close()
+                    }
+                    drawPath(drop,tint)
+                }
+                Text(humidityLabel(zone.humidity),style=type.labelLarge,color=tint)
+            }
         }
     }
     @Composable fun Target() {
