@@ -41,7 +41,7 @@ import kotlinx.coroutines.*
     if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Світло через мобільну мережу",style=type.titleSmall)
+            Text("Smart Life через мобільну мережу",style=type.titleSmall)
             Text(if(mobile) "Лише Tuya · використовує мобільні дані навіть при Wi-Fi" else "Вимкнено · використовується мережа телефона",style=type.bodySmall)
         }
         Switch(mobile,{ value ->
@@ -56,7 +56,7 @@ import kotlinx.coroutines.*
                 Text("Відкрий Smart Life → Профіль → Налаштування → Обліковий запис і безпека. Скопіюй User Code.")
                 OutlinedTextField(code,{code=it.trim()},Modifier.fillMaxWidth(),label={ Text("Код користувача") },
                     singleLine=true,visualTransformation=PasswordVisualTransformation())
-                Text("Запит у Smart Life відображатиметься як Home Assistant. Цей спосіб входу дає доступ до акаунта. Personal Agent обробляє лише світильники, сесія зберігається на телефоні.",style=type.bodySmall)
+                Text("Запит у Smart Life відображатиметься як Home Assistant. Цей спосіб входу дає доступ до акаунта. Personal Agent обробляє світильники й термостати, сесія зберігається на телефоні.",style=type.bodySmall)
                 Button({work { control.begin(code) }},Modifier.fillMaxWidth().heightIn(min=52.dp),enabled=!ui.busy && code.isNotBlank()) { Text("Створити QR-код") }
             } else {
                 Text("Зроби скриншот. У Smart Life натисни + → Сканувати, вибери його з галереї й підтвердь вхід.")
@@ -134,7 +134,7 @@ import kotlinx.coroutines.*
         }
     }
     if (ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено")
-    RoomGrid(ui.lamps.sortedBy { it.name }) { lamp ->
+    RoomGrid(ui.lamps.sortedBy { it.name }, { roomSurface(it.name,it.canDim()) }) { lamp ->
         key(lamp.id) {
             Dimmer(lamp,pending[lamp.id]) { control.dim(lamp.id,it) }
         }
@@ -146,14 +146,14 @@ import kotlinx.coroutines.*
     if (ui.problem && ui.hint !in failures.values && pending.isEmpty()) Text(ui.hint,color=MaterialTheme.colorScheme.error)
 }
 
-@Composable internal fun <T> RoomGrid(items:List<T>, tile:@Composable (T)->Unit) {
+@Composable internal fun <T> RoomGrid(items:List<T>, background:@Composable (T)->Color, tile:@Composable (T)->Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 298.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.35f) 2 else 1
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
             items.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     row.forEach { item ->
-                        Surface(Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface) {
+                        Surface(Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(20.dp),color=background(item),contentColor=MaterialTheme.colorScheme.onSurface) {
                             Column(Modifier.padding(horizontal=14.dp,vertical=12.dp)) { tile(item) }
                         }
                     }
@@ -165,25 +165,26 @@ import kotlinx.coroutines.*
 }
 
 @Composable private fun Dimmer(lamp:Lamp, pending:Int?, send:(Int)->Unit) {
-    var drag by remember(lamp.id) { mutableStateOf<Float?>(null) }
+    var drag by remember(lamp.id,lamp.canDim()) { mutableStateOf<Float?>(null) }
     val value = drag ?: pending?.toFloat() ?: ((lamp.level?:10)/10f).coerceIn(1f,100f)
     val type = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
-    Text(lamp.name,style=type.titleMedium,fontWeight=FontWeight.SemiBold)
-    if (lamp.canDim() || pending!=null || drag!=null) {
+    val accent = roomAccent(lamp.name)
+    RoomName(lamp.name,lamp.canDim())
+    if (lamp.canDim()) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("${value.roundToInt()}%",style=type.headlineSmall,color=colors.primary)
+            Text("${value.roundToInt()}%",style=type.headlineSmall,color=accent)
             if (pending!=null) CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp)
         }
         Slider(value,{ drag=it },Modifier.fillMaxWidth().semantics { contentDescription="Яскравість · ${lamp.name}" },
-            valueRange=1f..100f,onValueChangeFinished={
+            colors=SliderDefaults.colors(thumbColor=accent,activeTrackColor=accent,inactiveTrackColor=accent.copy(alpha=.18f)),valueRange=1f..100f,onValueChangeFinished={
                 drag?.let { send(it.roundToInt()) }
                 drag=null
             })
-        if (lamp.conflict) Text("Стан неточний",style=type.labelSmall,color=colors.onSurfaceVariant)
     } else {
         Box(Modifier.heightIn(min=76.dp),contentAlignment=Alignment.CenterStart) {
             Text(when {
+                lamp.conflict -> "Вимкнено"
                 lamp.unknown -> "Стан невідомий"
                 !lamp.online -> "Офлайн"
                 !lamp.on -> "Вимкнено"
@@ -191,5 +192,34 @@ import kotlinx.coroutines.*
                 else -> "Яскравість недоступна"
             },style=type.bodyMedium,color=colors.onSurfaceVariant)
         }
+    }
+}
+
+@Composable internal fun roomAccent(name:String):Color {
+    val palette = listOf(0xff006894,0xff985000,0xff007057,0xffad3454,0xff6144b3,0xff4058af)
+    val index = when(name.trim().lowercase()) {
+        "ванна","ванна кімната" -> 0
+        "вітальня" -> 1
+        "кабінет" -> 2
+        "гардероб","гардеробна" -> 3
+        "спальня" -> 4
+        "коридор" -> 5
+        else -> Math.floorMod(name.hashCode(),palette.size)
+    }
+    val base = Color(palette[index])
+    return if (MaterialTheme.colorScheme.surface.luminance()<.5f) lerp(base,Color.White,.52f) else base
+}
+
+@Composable internal fun roomSurface(name:String,active:Boolean):Color {
+    val surface = MaterialTheme.colorScheme.surface
+    return if (active) roomAccent(name).copy(alpha=.12f).compositeOver(surface)
+        else Color.Gray.copy(alpha=.14f).compositeOver(surface)
+}
+
+@Composable internal fun RoomName(name:String,active:Boolean) {
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+        Box(Modifier.size(10.dp).background(if(active) roomAccent(name) else Color.Gray, RoundedCornerShape(5.dp)))
+        Text(name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,
+            color=if(active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

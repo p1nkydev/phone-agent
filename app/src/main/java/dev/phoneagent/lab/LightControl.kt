@@ -76,7 +76,7 @@ internal fun Lamp.matches(op:String,value:Int):Boolean = online && !unknown && w
     else -> false
 }
 
-internal fun Lamp.canDim() = (online && on || conflict) && mode=="white" && level!=null
+internal fun Lamp.canDim() = online && on && !conflict && mode=="white" && level!=null
 
 // A single consumer shares the serialized Smart Life session with remote commands.
 // New gestures replace waiting values without clearing the currently displayed target.
@@ -132,7 +132,7 @@ internal class LightControl(context:Context) {
         prefs.edit().putBoolean("mobile",enabled).apply()
         mobile.value=enabled
     }
-    private fun routed(block:()->Lighting):Lighting {
+    private fun <T> routed(block:()->T):T {
         if(!mobile.value) return block()
         val queue=ArrayBlockingQueue<Network>(1)
         val callback=object:ConnectivityManager.NetworkCallback() {
@@ -158,6 +158,16 @@ internal class LightControl(context:Context) {
         ui.value=next
         return next
     }
+    val floors=MutableStateFlow(Floors())
+    @Synchronized fun loadFloors(expected:HeatingZone?=null,raw:Int?=null) {
+        if (!vault.paired) return
+        floors.value=floors.value.copy(busy=true,message="",failed=false)
+        floors.value=try {
+            routed { Sharing.floors(Sharing.session(vault),expected,raw) }
+        } catch(e:Exception) {
+            floors.value.copy(busy=false,failed=true,message=lightFailure(e)+" · онови дані перед наступною зміною")
+        }
+    }
     fun begin(code:String)=task {
         user=code.trim()
         Lighting(false,qr=Sharing.qr(user))
@@ -168,7 +178,7 @@ internal class LightControl(context:Context) {
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task(local=true) { user="";vault.forget();failures.value=emptyMap();Lighting(false) }
+    fun reset()=task(local=true) { floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)

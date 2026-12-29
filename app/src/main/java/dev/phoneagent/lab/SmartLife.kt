@@ -143,11 +143,52 @@ internal object Sharing {
             values["work_mode"] as? String,values.containsKey("colour_data_v2"),unknown,diagnostic,conflict)
     }
 
-    fun list(s:JSONObject):List<Lamp> {
+    private fun devices(s:JSONObject):List<JSONObject> {
         val homes=JSONArray(call(s,"/v1.0/m/life/users/homes")).items()
-        val devices=homes.flatMap { home ->
+        return homes.flatMap { home ->
             JSONArray(call(s,"/v1.0/m/life/ha/home/devices",JSONObject().put("homeId",home.get("ownerId").toString()))).items()
-        }.filter { it.optString("category")=="dj" }.distinctBy { it.getString("id") }
+        }.distinctBy { it.getString("id") }
+    }
+
+    private fun readZone(s:JSONObject,d:JSONObject):HeatingZone {
+        val id=d.getString("id")
+        require(id.matches(Regex("[a-zA-Z0-9_-]+")))
+        val spec=runCatching { JSONObject(call(s,"/v1.1/m/life/$id/specifications")) }.getOrDefault(JSONObject())
+        return parseZone(id,d.getString("name").trim(),d.optString("category"),available(d)==true,props(d),spec)
+    }
+
+    fun floors(s:JSONObject,expected:HeatingZone?,raw:Int?):Floors {
+        val all=devices(s).filter { it.optString("category")!="dj" }
+        val candidates=all.filter { it.optString("category")=="wk" || "temp_set" in props(it) }
+        val other=(all-candidates.toSet()).joinToString("\n") {
+            it.optString("category")+" · "+props(it).keys.sorted().joinToString()
+        }
+        fun snapshot(zones:List<HeatingZone>,msg:String="",failed:Boolean=false) =
+            Floors(zones.sortedBy { it.name },message=msg,failed=failed,at=System.currentTimeMillis(),other=other)
+        if (expected==null) return snapshot(candidates.map { readZone(s,it) })
+        val id=expected.id
+        val fresh=candidates.singleOrNull { it.getString("id")==id }?.let { readZone(s,it) }
+            ?: throw LightError("Термостат не знайдено. Онови список.")
+        if (raw==null || fresh.target!=expected.target || fresh.range!=expected.range ||
+            fresh.name!=expected.name || !fresh.allows(raw)) throw LightError("Параметри змінилися. Онови список.")
+        val result=call(s,"/v1.1/m/thing/$id/commands",JSONObject().put("commands",fresh.command(raw)),true)
+        if (result=="false") throw LightError("Smart Life відхилив зміну температури.")
+        var after=candidates
+        var confirmed=false
+        for (wait in listOf(1100L,2100L)) {
+            Thread.sleep(wait)
+            after=devices(s).filter { d -> candidates.any { it.getString("id")==d.getString("id") } }
+            val actual=after.singleOrNull { it.getString("id")==id }
+            if (actual!=null && available(actual)==true && props(actual)["temp_set"]?.toString()==raw.toString()) {
+                confirmed=true
+                break
+            }
+        }
+        return snapshot(after.map { readZone(s,it) },fresh.name+if(confirmed) " · температуру підтверджено" else " · зміну не підтверджено",!confirmed)
+    }
+
+    fun list(s:JSONObject):List<Lamp> {
+        val devices=devices(s).filter { it.optString("category")=="dj" }.distinctBy { it.getString("id") }
         return devices.chunked(10).flatMap { lamps ->
             val ids=lamps.joinToString(",") { it.getString("id") }
             val details=runCatching {
