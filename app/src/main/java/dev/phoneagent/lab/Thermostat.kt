@@ -11,6 +11,11 @@ internal data class TempRange(val factor:Int,val min:Int,val max:Int,val step:In
 internal data class HeatingZone(val id:String,val name:String,val online:Boolean,val current:Double?,
     val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String) {
     fun allows(raw:Int) = online && reason.isEmpty() && range!=null && range.valid(raw)
+    fun adjust(from:Int,direction:Int):Int? {
+        val step=range?.step ?: return null
+        if (!allows(from) || direction !in listOf(-1,1)) return null
+        return (from+step*direction).takeIf { allows(it) }
+    }
     fun command(raw:Int):JSONArray {
         require(allows(raw))
         return JSONArray().put(JSONObject().put("code","temp_set").put("value",raw))
