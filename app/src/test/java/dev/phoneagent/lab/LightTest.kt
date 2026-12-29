@@ -28,10 +28,14 @@ class LightTest {
     }
 
     private fun summary()=org.json.JSONObject("""{"id":"abc","name":"Вітальня ","online":false,"status":[{"code":"switch_led","value":true},{"code":"bright_value_v2","value":1000},{"code":"work_mode","value":"white"}]}""")
-    @Test fun detailsResolveStaleOfflineAndKeepWhiteControls() {
+    @Test fun conflictingReadingsDoNotShowPowerOrConfirmCommands() {
         val detail=org.json.JSONObject("""{"id":"abc","online":true,"status":{"bright_value_v2":300}}""")
         val result=Sharing.resolve(summary(),detail)
-        assertTrue(result.online && result.on)
+        assertFalse(result.online)
+        assertTrue(result.conflict && result.unknown)
+        assertFalse(result.matches("brightness",30))
+        assertFalse(result.report().has("on"))
+        assertEquals(false,lightCommands(result,"off",0).getJSONObject(0).getBoolean("value"))
         assertEquals("Вітальня",result.name)
         assertEquals(300,result.level!!)
         assertEquals("white",result.mode)
@@ -45,7 +49,25 @@ class LightTest {
         assertTrue(Sharing.resolve(entry.put("online",1),null).online)
         assertTrue(Sharing.resolve(entry.put("online","1"),null).online)
         val switchedOff=Sharing.resolve(entry,org.json.JSONObject("""{"id":"abc","online":0}"""))
-        assertFalse(switchedOff.unknown || switchedOff.online)
+        assertTrue(switchedOff.conflict && switchedOff.unknown)
+        assertFalse(switchedOff.online)
+        val bothOffline=Sharing.resolve(summary(),org.json.JSONObject("""{"id":"abc","online":0}"""))
+        assertFalse(bothOffline.online || bothOffline.conflict || bothOffline.unknown)
+        assertThrows(IllegalArgumentException::class.java) { lightCommands(bothOffline,"on",0) }
         assertTrue(Sharing.resolve(entry.apply { remove("status") },null).unknown)
+    }
+
+    @Test fun matchingPowerAndLevelAreNeeded() {
+        assertTrue(lamp.matches("brightness",100))
+        assertFalse(lamp.copy(on=false).matches("brightness",100))
+        assertFalse(lamp.copy(online=false).matches("on",0))
+        assertFalse(lamp.copy(unknown=true).matches("on",0))
+        assertFalse(lamp.matches("off",0))
+        assertTrue(lamp.copy(on=false).matches("off",0))
+    }
+    @Test fun errorsDoNotExposeSessionData() {
+        assertTrue(lightFailure(java.net.UnknownHostException("secret")).contains("DNS"))
+        assertFalse(lightFailure(java.io.IOException("secret")).contains("secret"))
+        assertEquals("Tuya 42",lightFailure(LightError("Tuya 42")))
     }
 }

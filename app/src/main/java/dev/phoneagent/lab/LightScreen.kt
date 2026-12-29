@@ -35,12 +35,23 @@ import kotlinx.coroutines.*
     val type=MaterialTheme.typography
     var code by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
+    val mobile by control.mobile.collectAsStateWithLifecycle()
     val token=ui.qr
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if(ui.paired && !ui.busy && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) work { control.run() }
     }
     if(ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Світло через мобільну мережу",style=type.titleSmall)
+            Text(if(mobile) "Лише Tuya · використовує мобільні дані навіть при Wi-Fi" else "Вимкнено · використовується мережа телефона",style=type.bodySmall)
+        }
+        Switch(mobile,{ value ->
+            control.setMobile(value)
+            if(ui.paired) work { control.run() }
+        },enabled=!ui.busy)
+    }
     if(!ui.paired) {
         Panel {
             Text("Smart Life",style=type.headlineSmall,fontWeight=FontWeight.Bold)
@@ -72,7 +83,7 @@ import kotlinx.coroutines.*
     Panel(true) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Світиться · $lit із ${online.size}",style=type.headlineSmall,fontWeight=FontWeight.SemiBold)
+                Text(if(online.isEmpty()) "Немає підтверджених даних" else "Світиться · $lit із ${online.size}",style=type.headlineSmall,fontWeight=FontWeight.SemiBold)
                 Text("Офлайн · ${ui.lamps.size-online.size-unknown}"+(if(unknown>0) " · Невідомо · $unknown" else "")+if(ui.at>0) "     Оновлено ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ui.at))}" else "",style=type.labelMedium)
             }
             IconButton({work { control.run() }},enabled=!ui.busy) { Icon(Icons.Default.Refresh,"Оновити світильники") }
@@ -133,6 +144,7 @@ import kotlinx.coroutines.*
             Column(Modifier.weight(1f)) {
                 Text(lamp.name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                 Text(when {
+                    lamp.conflict -> "Список і деталі не збігаються"
                     lamp.unknown -> "Стан невідомий"
                     !lamp.online -> "Офлайн"
                     !lamp.on -> "Вимкнено"
@@ -143,6 +155,20 @@ import kotlinx.coroutines.*
             }
             if(lamp.online) Switch(lamp.on,{ send(if(it) "on" else "off",0) },
                 Modifier.semantics { contentDescription=lamp.name },enabled=enabled)
+        }
+        if(lamp.conflict) {
+            Text("Перевір настінний вимикач. Можна надіслати команду вручну. Групові команди цю кімнату пропускають.",style=MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({send("on",0)},Modifier.weight(1f),enabled=enabled) { Text("Увімкнути") }
+                OutlinedButton({send("off",0)},Modifier.weight(1f),enabled=enabled) { Text("Вимкнути") }
+            }
+            if(lamp.mode=="white" && lamp.level!=null) {
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    listOf(30,60,100).forEach { n ->
+                        OutlinedButton({send("brightness",n)},Modifier.weight(1f),enabled=enabled) { Text("$n%") }
+                    }
+                }
+            }
         }
         if(active && lamp.mode=="white") {
             lamp.level?.let { LightLevel("Яскравість",it,1,enabled) { send("brightness",it) } }

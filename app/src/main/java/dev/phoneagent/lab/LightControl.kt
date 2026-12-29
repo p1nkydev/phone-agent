@@ -3,9 +3,12 @@ package dev.phoneagent.lab
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.*
+import android.net.*
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 internal data class Lamp(val id:String,val name:String,val online:Boolean,val on:Boolean,
-    val level:Int?,val warmth:Int?,val mode:String?,val rgb:Boolean,val unknown:Boolean=false,val diagnostic:String="") {
+    val level:Int?,val warmth:Int?,val mode:String?,val rgb:Boolean,val unknown:Boolean=false,val diagnostic:String="",val conflict:Boolean=false) {
     fun report()=JSONObject().put("name",name).put("online",online).apply {
         if(online) {
             put("on",on)
@@ -18,13 +21,13 @@ internal data class Lighting(val paired:Boolean,val lamps:List<Lamp> = emptyList
     val busy:Boolean=false,val hint:String="",val problem:Boolean=false,val at:Long=0)
 
 internal fun lightCommands(lamp:Lamp,op:String,value:Int):JSONArray {
-    require(lamp.online)
+    require(lamp.online || lamp.conflict)
     val commands=JSONArray()
     fun add(key:String,v:Any) { commands.put(JSONObject().put("code",key).put("value",v)) }
     when(op) {
         "on","off" -> add("switch_led",op=="on")
         "brightness","temperature" -> {
-            require(lamp.on && lamp.mode=="white")
+            require((lamp.on || lamp.conflict) && lamp.mode=="white")
             if(op=="brightness") {
                 require(value in 1..100 && lamp.level!=null)
                 add("bright_value_v2",value*10)
@@ -52,15 +55,56 @@ internal fun selectLamps(lamps:List<Lamp>,rooms:List<String>,all:Boolean):List<L
     }.distinctBy { it.id }
 }
 
+internal fun lightFailure(e:Exception):String=when(e) {
+    is LightError->e.hint
+    is java.net.UnknownHostException->"DNS · не знайдено сервер Tuya"
+    is java.net.SocketTimeoutException->"мережа · час очікування минув"
+    is javax.net.ssl.SSLException->"не вдалося встановити захищене з’єднання"
+    is java.io.IOException->"немає зв’язку з Tuya"
+    is org.json.JSONException->"невідомий формат відповіді Tuya"
+    is java.security.GeneralSecurityException->"не вдалося прочитати захищену відповідь"
+    else->"збій (${e.javaClass.simpleName})"
+}
+internal fun Lamp.matches(op:String,value:Int):Boolean = online && !unknown && when(op) {
+    "on" -> on
+    "off" -> !on
+    "brightness" -> on && level==value*10
+    "temperature" -> on && warmth==value*10
+    "white" -> on && mode=="white"
+    "hue" -> on && mode=="colour"
+    else -> false
+}
+
 internal class LightControl(context:Context) {
+    private val cm=requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+    private val prefs=context.getSharedPreferences("light_route",Context.MODE_PRIVATE)
+    val mobile=MutableStateFlow(prefs.getBoolean("mobile",false))
+    fun setMobile(enabled:Boolean) {
+        prefs.edit().putBoolean("mobile",enabled).apply()
+        mobile.value=enabled
+    }
+    private fun routed(block:()->Lighting):Lighting {
+        if(!mobile.value) return block()
+        val queue=ArrayBlockingQueue<Network>(1)
+        val callback=object:ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network:Network) { queue.offer(network) }
+        }
+        val request=NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        cm.requestNetwork(request,callback,12000)
+        try {
+            val network=queue.poll(13,TimeUnit.SECONDS) ?: throw LightError("Мобільна мережа недоступна. Перевір передачу даних.")
+            return Sharing.via(network,block)
+        } finally { runCatching { cm.unregisterNetworkCallback(callback) } }
+    }
     private val vault=RockVault(context,"lights")
     private var user=""
     val ui=MutableStateFlow(Lighting(vault.paired))
-    @Synchronized private fun task(block:()->Lighting):Lighting {
+    @Synchronized private fun task(local:Boolean=false,block:()->Lighting):Lighting {
         ui.value=ui.value.copy(busy=true,problem=false,hint="")
-        val next=try { block() } catch(e:Exception) {
+        val next=try { if(local) block() else routed(block) } catch(e:Exception) {
             ui.value.copy(paired=vault.paired,busy=false,problem=true,
-                hint=(e as? LightError)?.hint?:"Стан не підтверджено. Онови дані або перепідключи Smart Life.")
+                hint=lightFailure(e))
         }
         ui.value=next
         return next
@@ -75,46 +119,53 @@ internal class LightControl(context:Context) {
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task { user="";vault.forget();Lighting(false) }
+    fun reset()=task(local=true) { user="";vault.forget();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)
         if(op=="status") return@task Lighting(true,current,at=System.currentTimeMillis())
         val targets=if(id!=null) listOf(current.single { it.id==id }) else selectLamps(current,rooms,all)
-        val active=targets.filter { it.online }
-        val skipped=targets.filterNot { it.online }.map { it.name }
-        if(active.isEmpty()) return@task Lighting(true,current,hint="Немає доступних світильників.",problem=true,at=System.currentTimeMillis())
+        val active=targets.filter { it.online || (id!=null && it.conflict) }
+        val skipped=(targets-active.toSet()).map { it.name }
+        if(active.isEmpty()) return@task Lighting(true,current,hint="Немає підтвердженого зв’язку. Перевір діагностику.",problem=true,at=System.currentTimeMillis())
         val work=active.map { it to lightCommands(it,op,value) }
-        val failed=mutableListOf<String>()
+        val errors=mutableListOf<String>()
+        val sent=mutableListOf<Lamp>()
         work.forEach { (lamp,commands) ->
-            if(op=="on" && lamp.on || op=="off" && !lamp.on) return@forEach
-            try { Sharing.send(s,lamp,commands) } catch(e:Exception) { failed.add(lamp.name) }
+            try {
+                Sharing.send(s,lamp,commands)
+                sent.add(lamp)
+            } catch(e:Exception) { errors.add("${lamp.name} · відправлення: ${lightFailure(e)}") }
         }
-        Thread.sleep(1100)
-        var after=Sharing.list(s)
-        if(active.any { sent -> after.none { it.id==sent.id && it.online } }) {
-            Thread.sleep(1400)
-            after=Sharing.list(s)
-        }
-        for(lamp in active) {
-            val actual=after.find { it.id==lamp.id && it.online }
-            val ok=actual!=null && when(op) {
-                "on" -> actual.on
-                "off" -> !actual.on
-                "brightness" -> actual.level==value*10
-                "temperature" -> actual.warmth==value*10
-                "white" -> actual.mode=="white"
-                "hue" -> actual.mode=="colour"
-                else -> false
+        var after=current
+        var readIssue:String?=null
+        if(sent.isNotEmpty()) {
+            for(wait in listOf(1100L,2100L)) {
+                Thread.sleep(wait)
+                try {
+                    after=Sharing.list(s)
+                    if(sent.all { lamp -> after.any { it.id==lamp.id && it.matches(op,value) } }) break
+                } catch(e:Exception) { readIssue=lightFailure(e); break }
             }
-            if(!ok) failed.add(lamp.name)
+            for(lamp in sent) {
+                val actual=after.find { it.id==lamp.id }
+                val reason=when {
+                    readIssue!=null -> "перевірка: $readIssue"
+                    actual==null -> "пристрій не знайдено"
+                    actual.matches(op,value) -> continue
+                    actual.conflict -> "статуси суперечливі, перевір лампу"
+                    !actual.online -> "зв’язок не підтверджено"
+                    else -> "стан не змінився до очікуваного"
+                }
+                errors.add("${lamp.name} · Tuya прийняла запит, $reason")
+            }
         }
         val message=buildList {
-            if(failed.isNotEmpty()) add("Не підтверджено: "+failed.distinct().joinToString())
+            if(errors.isNotEmpty()) add(errors.joinToString("\n"))
             else add(if(op=="hue") "Кольоровий режим увімкнено" else "Стан оновлено")
             if(skipped.isNotEmpty()) add("Пропущено недоступні: "+skipped.joinToString())
         }.joinToString(" · ")
-        Lighting(true,after,hint=message,problem=failed.isNotEmpty(),at=System.currentTimeMillis())
+        Lighting(true,after,hint=message,problem=errors.isNotEmpty(),at=System.currentTimeMillis())
     }
     fun remote(cmd:JSONObject,names:List<String>):JSONObject {
         val result=run(cmd.getString("operation"),names,cmd.optInt("value"),cmd.optBoolean("all"))
