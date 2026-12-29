@@ -91,12 +91,39 @@ class LightTest {
         assertTrue(queue.failures.value.isEmpty())
     }
 
-    @Test fun dimmerOnlyForSupportedWhiteLightsIncludingManualConflict() {
+    @Test fun dimmerOnlyForSupportedWhiteLightsWithoutConflicts() {
         assertTrue(lamp.canDim())
-        assertTrue(lamp.copy(online=false, conflict=true).canDim())
+        assertFalse(lamp.copy(online=false, conflict=true).canDim())
         assertFalse(lamp.copy(online=false).canDim())
         assertFalse(lamp.copy(on=false).canDim())
         assertFalse(lamp.copy(mode="colour").canDim())
         assertFalse(lamp.copy(level=null).canDim())
+    }
+
+    private fun zone(online:Boolean=true,mode:String="manual",category:String="wk",scale:Int=1):Zone {
+        val limits=org.json.JSONObject("""{"unit":"℃","scale":$scale,"min":50,"max":350,"step":5}""")
+        fun field(code:String,values:org.json.JSONObject)=org.json.JSONObject().put("type","Integer").put("code",code).put("values",values.toString())
+        val target=field("temp_set",limits)
+        val sensor=field("temp_current",org.json.JSONObject("""{"unit":"°C","scale":0}"""))
+        val spec=org.json.JSONObject().put("functions",org.json.JSONArray().put(target))
+            .put("status",org.json.JSONArray().put(sensor).put(target))
+        return parseZone("a","Спальня",category,online,mapOf("temp_current" to 23,"temp_set" to 245,"mode" to mode),spec)
+    }
+    @Test fun independentTemperatureScalesAndLimits() {
+        val z=zone()
+        assertEquals(23.0,z.current!!,0.0)
+        assertEquals(24.5,z.range!!.degrees(z.target!!),0.0)
+        assertFalse(z.allows(251))
+        assertFalse(z.allows(355))
+        assertFalse(z.allows(45))
+        val command=z.command(250)
+        assertEquals(1,command.length())
+        assertEquals("temp_set",command.getJSONObject(0).getString("code"))
+        assertEquals(250,command.getJSONObject(0).getInt("value"))
+    }
+    @Test fun unsupportedOrOfflineZonesCannotWrite() {
+        listOf(zone(false),zone(mode="auto"),zone(category="dj"),zone(scale=3)).forEach {
+            assertThrows(IllegalArgumentException::class.java) { it.command(240) }
+        }
     }
 }

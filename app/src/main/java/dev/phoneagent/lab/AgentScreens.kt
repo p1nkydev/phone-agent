@@ -165,7 +165,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                         }
                                     }
                                 }
-                                if(section==2) FloorPreview()
+                                if(section==2) FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                 else if(section==1) LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                 else House(rock,activity,setup.paired) { navigate(Page.CONNECT) }
                             }
