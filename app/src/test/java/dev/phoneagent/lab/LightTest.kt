@@ -126,4 +126,16 @@ class LightTest {
             assertThrows(IllegalArgumentException::class.java) { it.command(240) }
         }
     }
+
+    @Test fun inlineTemperatureStepsRespectDeviceBoundsAndAvailability() {
+        val room=zone()
+        assertEquals(250,room.adjust(245,1)!!)
+        assertEquals(245,room.adjust(250,-1)!!)
+        assertNull(room.adjust(350,1))
+        assertNull(room.adjust(50,-1))
+        assertNull(room.adjust(248,1))
+        assertNull(room.adjust(245,0))
+        assertNull(zone(false).adjust(245,1))
+        assertNull(zone(mode="auto").adjust(245,-1))
+    }
 }

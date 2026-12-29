@@ -10,53 +10,141 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.*
 import kotlinx.coroutines.*
-import java.text.DateFormat
-import java.util.Date
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 
 @Composable internal fun FloorScreen(control:LightControl,settings:()->Unit) {
     val account by control.ui.collectAsStateWithLifecycle()
     val state by control.floors.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
-    val type=MaterialTheme.typography
-    val colors=MaterialTheme.colorScheme
-    var edit by remember { mutableStateOf<HeatingZone?>(null) }
-    var details by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<String?>(null) }
     fun refresh(zone:HeatingZone?=null,raw:Int?=null) {
-        scope.launch(Dispatchers.IO) { control.loadFloors(zone,raw) }
+        if (state.busy || saving!=null) return
+        saving=zone?.id
+        scope.launch {
+            try { withContext(Dispatchers.IO) { control.loadFloors(zone,raw) } }
+            finally { saving=null }
+        }
     }
     if (!account.paired) {
         Button(settings,Modifier.fillMaxWidth()) { Text("Підключити Smart Life") }
         return
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (!state.busy && System.currentTimeMillis()-state.at>30000) refresh()
+        if (System.currentTimeMillis()-state.at>30000) refresh()
     }
-    Row(verticalAlignment=Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Тепла підлога",style=type.titleLarge)
-            if (state.at>0) Text("Дані на "+DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(state.at)),style=type.labelMedium)
+    RefreshRooms("Тепла підлога",state.at,state.busy && saving==null,!state.busy && saving==null,{refresh()}) {
+        if (!state.failed && state.message.isNotBlank()) Text(state.message,color=MaterialTheme.colorScheme.primary,modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
+        if (state.failed) {
+            Text(state.message,color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
+            OutlinedButton({refresh()},enabled=!state.busy) { Text("Повторити") }
         }
-        TextButton({ refresh() },enabled=!state.busy) { Text("Оновити") }
-    }
-    if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (state.message.isNotEmpty()) Text(state.message,color=if(state.failed) colors.error else colors.primary)
-    if (!state.busy && state.zones.isEmpty() && !state.failed)
-        Text("Не знайдено термостатів. Перевір доступ до нових пристроїв у Smart Life.")
-    RoomGrid(state.zones,{roomSurface(it.name,it.online)}) { zone ->
-        RoomName(zone.name,zone.online)
-        Text(if(zone.online) degreesLabel(zone.current) else "—",style=type.headlineMedium)
-        Text("Поточна · °C",style=type.labelSmall)
-        val target=zone.target?.let { zone.range?.degrees(it) }
-        TextButton({ edit=zone },enabled=!state.busy && !state.failed && zone.reason.isEmpty(),
-            contentPadding=PaddingValues(0.dp)) {
-            Text("Задано  "+degreesLabel(if(zone.online) target else null))
+        if (!state.busy && state.zones.isEmpty() && !state.failed)
+            Text("Не знайдено термостатів. Перевір доступ до нових пристроїв у Smart Life.")
+        state.zones.forEach { zone ->
+            key(zone.id) {
+                FloorCard(zone,saving==zone.id,!state.busy && saving==null && !state.failed) { refresh(zone,it) }
+            }
         }
-        if (zone.reason.isNotEmpty()) Text(zone.reason,style=type.labelSmall)
     }
-    TextButton({ details=!details }) { Text(if(details) "Сховати параметри" else "Діагностика термостатів") }
-    if (details) Panel {
-        SelectionContainer {
-            Text(state.zones.joinToString("\n\n") { it.name+"\n"+it.diagnostic }+"\n"+state.other,style=type.bodySmall)
+}
+
+@Composable private fun FloorCard(zone:HeatingZone,saving:Boolean,canSave:Boolean,apply:(Int)->Unit) {
+    val type=MaterialTheme.typography
+    val colors=MaterialTheme.colorScheme
+    val target=zone.target
+    val range=zone.range
+    var draft by remember(zone.id,target,range,zone.reason) { mutableStateOf<Int?>(null) }
+    val next=draft ?: target
+    val changed=next!=target
+    val accent=if(zone.online) roomAccent(zone.name) else colors.onSurfaceVariant
+    val now=if(zone.online) degreesLabel(zone.current) else "—"
+    val desired=degreesLabel(if(zone.online && next!=null) range?.degrees(next) else null)
+    @Composable fun Reading() {
+        Column {
+            Text("Зараз",style=type.labelMedium,color=colors.onSurfaceVariant)
+            Text(now,style=type.headlineMedium,fontWeight=FontWeight.SemiBold)
+        }
+    }
+    @Composable fun Target() {
+        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+            Text(if(saving) "Зберігаю…" else if(changed) "Нова ціль" else "Задано",style=type.labelMedium,color=accent)
+            Surface(shape=RoundedCornerShape(24.dp),color=roomSurface(zone.name,zone.online),contentColor=accent) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    @Composable fun Step(direction:Int) {
+                        val raw=next?.let { zone.adjust(it,direction) }
+                        val action=if(direction<0) "Зменшити" else "Збільшити"
+                        IconButton(onClick={draft=raw},enabled=raw!=null && !saving,
+                            modifier=Modifier.size(48.dp).semantics { contentDescription="$action температуру · ${zone.name}" }) {
+                            Text(if(direction<0) "−" else "+",style=type.headlineSmall)
+                        }
+                    }
+                    Step(-1)
+                    Box(Modifier.widthIn(min=66.dp),contentAlignment=Alignment.Center) {
+                        Text(desired,style=type.titleLarge,fontWeight=FontWeight.Bold,
+                            modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
+                    }
+                    Step(1)
+                }
+            }
+        }
+    }
+    Surface(shape=RoundedCornerShape(20.dp),color=colors.surface,modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                RoomName(zone.name,zone.online)
+                if(saving) {
+                    Spacer(Modifier.width(12.dp))
+                    CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if(maxWidth<268.dp || LocalDensity.current.fontScale>1.2f) {
+                    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Reading(); Target() }
+                } else {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                        Reading()
+                        VerticalDivider(Modifier.height(40.dp))
+                        Target()
+                    }
+                }
+            }
+            if(zone.reason.isNotBlank()) Text(zone.reason,style=type.bodySmall,color=colors.onSurfaceVariant)
+            if(changed && !saving && next!=null) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically) {
+                    TextButton({draft=null}) { Text("Скасувати") }
+                    Button({apply(next)},enabled=canSave && zone.allows(next)) { Text("Застосувати") }
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun FloorSettings(control:LightControl,connect:()->Unit) {
+    val state by control.floors.collectAsStateWithLifecycle()
+    val account by control.ui.collectAsStateWithLifecycle()
+    val scope=rememberCoroutineScope()
+    val type=MaterialTheme.typography
+    var details by remember { mutableStateOf(false) }
+    Panel {
+        Text("Smart Life",style=type.titleMedium)
+        Text(if(account.paired && state.at==0L) "Підключено" else if(account.paired) "Термостатів · ${state.zones.size}" else "Акаунт не підключено")
+        TextButton(connect) { Text(if(account.paired) "Мережа й обліковий запис" else "Підключити Smart Life") }
+    }
+    if(account.paired) {
+        OutlinedButton({
+            details=true
+            scope.launch(Dispatchers.IO) { control.loadFloors() }
+        },enabled=!state.busy) { Text("Перевірити термостати") }
+        if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(state.failed) Text(state.message,color=MaterialTheme.colorScheme.error)
+        TextButton({ details=!details }) { Text(if(details) "Сховати параметри" else "Діагностика термостатів") }
+        if (details) Panel {
+            SelectionContainer {
+                Text(state.zones.joinToString("\n\n") { it.name+"\n"+it.diagnostic }+"\n"+state.other,style=type.bodySmall)
+            }
         }
     }
     Panel {
@@ -69,22 +157,5 @@ import java.util.Date
                 }
             }
         }
-    }
-    edit?.let { zone ->
-        val start=requireNotNull(zone.target)
-        val range=requireNotNull(zone.range)
-        var next by remember(zone) { mutableIntStateOf(start) }
-        AlertDialog(onDismissRequest={edit=null},title={Text(zone.name)},text={
-            Column {
-                Text("Задано зараз · "+degreesLabel(range.degrees(start))+"C")
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                    OutlinedButton({next-=range.step},enabled=zone.allows(next-range.step)) { Text("−") }
-                    Text(degreesLabel(range.degrees(next))+"C",style=type.headlineSmall)
-                    OutlinedButton({next+=range.step},enabled=zone.allows(next+range.step)) { Text("+") }
-                }
-            }
-        },confirmButton={
-            Button({ edit=null;refresh(zone,next) },enabled=next!=start && zone.allows(next) && !state.busy && !state.failed) { Text("Застосувати") }
-        },dismissButton={TextButton({edit=null}) {Text("Скасувати")}})
     }
 }

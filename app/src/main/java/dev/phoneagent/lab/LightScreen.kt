@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,7 +78,7 @@ import kotlinx.coroutines.*
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Керування з ChatGPT",style=type.titleMedium)
+                Text("Керування світлом з ChatGPT",style=type.titleMedium)
                 Text(if(enabled) connection else "Доступ до світла вимкнено",style=type.bodySmall)
             }
             if(paired || enabled) Switch(enabled,{ activity.toggleHome(it,true) })
@@ -86,7 +87,7 @@ import kotlinx.coroutines.*
         Text("Дозволяє читати назви й стан світильників та керувати ними через фоновий приймач.",style=type.bodySmall)
     }
     if(ui.lamps.isNotEmpty()) {
-        TextButton({ details=!details }) { Text(if(details) "Сховати діагностику" else "Діагностика зв’язку") }
+        TextButton({ details=!details }) { Text(if(details) "Сховати діагностику" else "Діагностика світла") }
         if(details) Panel {
             ui.lamps.forEach {
                 Text(it.name,style=type.titleSmall)
@@ -125,25 +126,38 @@ import kotlinx.coroutines.*
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (!ui.busy && pending.isEmpty() && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) refresh()
     }
-    Row(verticalAlignment=Alignment.CenterVertically) {
-        Text("Яскравість",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-        if (ui.at>0) Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ui.at)),style=MaterialTheme.typography.labelMedium)
-        IconButton({ refresh() },enabled=!ui.busy && pending.isEmpty()) {
-            if (ui.busy && pending.isEmpty()) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
-            else Icon(Icons.Default.Refresh,"Оновити світильники")
+    RefreshRooms("Яскравість",ui.at,ui.busy && pending.isEmpty(),!ui.busy && pending.isEmpty(),{ refresh() }) {
+        if (ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено")
+        RoomGrid(ui.lamps.sortedBy { it.name }, { roomSurface(it.name,it.canDim()) }) { lamp ->
+            key(lamp.id) {
+                Dimmer(lamp,pending[lamp.id]) { control.dim(lamp.id,it) }
+            }
+        }
+        failures.forEach { (id,message) ->
+            val name = ui.lamps.find { it.id==id }?.name.orEmpty()
+            Text(if (message.startsWith(name)) message else "$name · $message",color=MaterialTheme.colorScheme.error)
+        }
+        if (ui.problem && ui.hint !in failures.values && pending.isEmpty()) Text(ui.hint,color=MaterialTheme.colorScheme.error)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun RefreshRooms(title:String,at:Long,refreshing:Boolean,canRefresh:Boolean,
+    refresh:()->Unit,content:@Composable ColumnScope.()->Unit) {
+    PullToRefreshBox(isRefreshing=refreshing,onRefresh={ if(canRefresh) refresh() },modifier=Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=24.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().semantics {
+                if(canRefresh) customActions=listOf(CustomAccessibilityAction("Оновити") { refresh();true })
+            },verticalAlignment=Alignment.CenterVertically) {
+                Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                if(at>0) Text("Оновлено "+DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at)),
+                    style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            content()
         }
     }
-    if (ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено")
-    RoomGrid(ui.lamps.sortedBy { it.name }, { roomSurface(it.name,it.canDim()) }) { lamp ->
-        key(lamp.id) {
-            Dimmer(lamp,pending[lamp.id]) { control.dim(lamp.id,it) }
-        }
-    }
-    failures.forEach { (id,message) ->
-        val name = ui.lamps.find { it.id==id }?.name.orEmpty()
-        Text(if (message.startsWith(name)) message else "$name · $message",color=MaterialTheme.colorScheme.error)
-    }
-    if (ui.problem && ui.hint !in failures.values && pending.isEmpty()) Text(ui.hint,color=MaterialTheme.colorScheme.error)
+
 }
 
 @Composable internal fun <T> RoomGrid(items:List<T>, background:@Composable (T)->Color, tile:@Composable (T)->Unit) {
