@@ -151,7 +151,23 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                     }) { navigate(Page.PHONE) }
                                 }
                             }
-                            Page.HOUSE -> House(rock,activity,setup.paired) { navigate(Page.CONNECT) }
+                            Page.HOUSE -> {
+                                var lightTab by rememberSaveable { mutableStateOf(prefs.getBoolean("lights",false)) }
+                                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(28.dp)).padding(4.dp)) {
+                                    listOf("Прибирання","Світло").forEachIndexed { i,label ->
+                                        val chosen=lightTab==(i==1)
+                                        Surface(onClick={ lightTab=i==1; prefs.edit().putBoolean("lights",lightTab).apply() },
+                                            modifier=Modifier.weight(1f),shape=RoundedCornerShape(24.dp),
+                                            color=if(chosen) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent) {
+                                            Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
+                                                Text(label,fontWeight=if(chosen) FontWeight.Bold else FontWeight.Normal)
+                                            }
+                                        }
+                                    }
+                                }
+                                if(lightTab) LightScreen(remember { activity.get<LightControl>() },activity,setup.paired) { navigate(Page.CONNECT) }
+                                else House(rock,activity,setup.paired) { navigate(Page.CONNECT) }
+                            }
                             Page.SETTINGS -> {
                                 Panel {
                                     MenuRow("Підключення", "ChatGPT та API-ключ") { navigate(Page.CONNECT) }
@@ -235,7 +251,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     )
 }
 
-@Composable private fun Panel(active: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Panel(active: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
@@ -687,7 +703,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun House(rock: RockControl,activity: BridgeActivity,paired: Boolean,connect: ()->Unit) {
     val ui by rock.ui.collectAsStateWithLifecycle()
-    val receiver by HomeReceiver.active.collectAsStateWithLifecycle()
+    val receiver by HomeReceiver.rockEnabled.collectAsStateWithLifecycle()
     val connection by HomeReceiver.label.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     fun work(block: ()->Unit) { scope.launch(Dispatchers.IO) { block() } }

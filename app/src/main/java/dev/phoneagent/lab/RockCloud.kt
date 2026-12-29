@@ -26,9 +26,9 @@ internal fun host(uri: URI): String {
 }
 
 // Only the device-specific session is persisted. No email, code or raw login response.
-internal class RockVault(context: Context) {
-    private val prefs = context.getSharedPreferences("rock_v1", Context.MODE_PRIVATE)
-    private val alias = "personal.agent.rock.v1"
+internal class RockVault(context: Context, namespace: String = "rock") {
+    private val prefs = context.getSharedPreferences("${namespace}_v1", Context.MODE_PRIVATE)
+    private val alias = "personal.agent.$namespace.v1"
     val paired get() = prefs.contains("session")
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
