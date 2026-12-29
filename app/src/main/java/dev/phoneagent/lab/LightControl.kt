@@ -158,9 +158,60 @@ internal class LightControl(context:Context) {
         ui.value=next
         return next
     }
+    val heat=HeatStore(context.applicationContext)
+    val applying=MutableStateFlow(false)
+    private fun dispatch(scene:Scene,changes:List<HeatChange>,auto:Boolean,tick:Boolean) {
+        if(!vault.paired || changes.isEmpty()) return
+        applying.value=true
+        floors.value=floors.value.copy(busy=true,failed=false,message="Перевіряю кімнати…")
+        try {
+            val result=routed {
+                Sharing.scene(Sharing.session(vault),changes) { name ->
+                    floors.value=floors.value.copy(message="Застосовую · $name")
+                }
+            }
+            if(!result.failed) {
+                if(tick) heat.confirmed(changes)
+                else {
+                    heat.saveIncluded(result.zones.filter { it.reason.isBlank() },scene,changes)
+                    changes.forEach { heat.saveBase(it,scene) }
+                    if(auto) heat.start(scene,changes)
+                }
+            } else heat.stop("Частину змін не підтверджено · автоматику зупинено")
+            floors.value=result
+        } catch(e:Exception) {
+            heat.stop("Автоматику зупинено. Перевір фактичні значення.")
+            floors.value=floors.value.copy(busy=false,failed=true,message=lightFailure(e)+" · деякі кімнати могли змінитися")
+        } finally { applying.value=false }
+    }
+    @Synchronized fun applyScene(scene:Scene,changes:List<HeatChange>,auto:Boolean) {
+        if(changes.isEmpty() || !vault.paired) return
+        if(auto && (scene!=Scene.SMART || heat.weather.value?.fresh(System.currentTimeMillis())!=true)) {
+            heat.report("Онови прогноз перед запуском")
+            return
+        }
+        heat.stop()
+        dispatch(scene,changes,auto,false)
+    }
+    @Synchronized fun stopHeating() { heat.stop("Авто вимкнено · поточні цілі збережено") }
+    @Synchronized fun weatherTick(forecast:Outlook) {
+        val scene=heat.active.value?.let { Scene.valueOf(it) } ?: return
+        if(!vault.paired || !forecast.fresh(System.currentTimeMillis())) return
+        try {
+            val current=routed { Sharing.floors(Sharing.session(vault),null,null) }
+            val changes=heat.automatic(scene,current.zones,forecast)
+            if(changes.isEmpty()) floors.value=current
+            else dispatch(scene,changes,true,true)
+            if(heat.active.value!=null) {
+                val time=java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+                heat.report("$time · за прогнозом змінено кімнат — ${changes.size}")
+            }
+        } catch(e:Exception) { heat.report("Авто · "+lightFailure(e)) }
+    }
     val floors=MutableStateFlow(Floors())
     @Synchronized fun loadFloors(expected:HeatingZone?=null,raw:Int?=null) {
         if (!vault.paired) return
+        if(expected!=null && heat.active.value!=null) stopHeating()
         floors.value=floors.value.copy(busy=true,message="",failed=false)
         floors.value=try {
             routed { Sharing.floors(Sharing.session(vault),expected,raw) }
@@ -178,7 +229,7 @@ internal class LightControl(context:Context) {
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task(local=true) { floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
+    fun reset()=task(local=true) { heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
     var saving by remember { mutableStateOf<String?>(null) }
     fun refresh(zone:HeatingZone?=null,raw:Int?=null) {
         if (state.busy || saving!=null) return
+        if(zone==null) scope.launch(Dispatchers.IO) { control.heat.fetch() }
         saving=zone?.id
         scope.launch {
             try { withContext(Dispatchers.IO) { control.loadFloors(zone,raw) } }
@@ -32,10 +33,15 @@ import androidx.compose.ui.text.font.FontWeight
         Button(settings,Modifier.fillMaxWidth()) { Text("Підключити Smart Life") }
         return
     }
+    LaunchedEffect(control) {
+        if(state.at>0 && System.currentTimeMillis()-state.at<=30000) withContext(Dispatchers.IO) { control.heat.fetch() }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (System.currentTimeMillis()-state.at>30000) refresh()
     }
-    RefreshRooms("Тепла підлога",state.at,state.busy && saving==null,!state.busy && saving==null,{refresh()}) {
+    val batch by control.applying.collectAsStateWithLifecycle()
+    RefreshRooms("Тепла підлога",state.at,state.busy && saving==null && !batch,!state.busy && saving==null,{refresh()}) {
+        HeatPanel(control,state,saving==null)
         if (!state.failed && state.message.isNotBlank()) Text(state.message,color=MaterialTheme.colorScheme.primary,modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
         if (state.failed) {
             Text(state.message,color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
@@ -45,13 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
             Text("Не знайдено термостатів. Перевір доступ до нових пристроїв у Smart Life.")
         state.zones.forEach { zone ->
             key(zone.id) {
-                FloorCard(zone,saving==zone.id,!state.busy && saving==null && !state.failed) { refresh(zone,it) }
+                FloorCard(control.heat,zone,saving==zone.id,!state.busy && saving==null && !state.failed) { refresh(zone,it) }
             }
         }
     }
 }
 
-@Composable private fun FloorCard(zone:HeatingZone,saving:Boolean,canSave:Boolean,apply:(Int)->Unit) {
+@Composable private fun FloorCard(heat:HeatStore,zone:HeatingZone,saving:Boolean,canSave:Boolean,apply:(Int)->Unit) {
     val type=MaterialTheme.typography
     val colors=MaterialTheme.colorScheme
     val target=zone.target
@@ -94,7 +100,8 @@ import androidx.compose.ui.text.font.FontWeight
     Surface(shape=RoundedCornerShape(20.dp),color=colors.surface,modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                RoomName(zone.name,zone.online)
+                Box(Modifier.weight(1f)) { RoomName(zone.name,zone.online) }
+                RoomClimate(heat,zone,canSave)
                 if(saving) {
                     Spacer(Modifier.width(12.dp))
                     CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
@@ -113,6 +120,7 @@ import androidx.compose.ui.text.font.FontWeight
             }
             if(zone.reason.isNotBlank()) Text(zone.reason,style=type.bodySmall,color=colors.onSurfaceVariant)
             if(changed && !saving && next!=null) {
+                if(heat.active.value!=null) Text("Ручна зміна вимкне авто для всього дому",style=type.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically) {
                     TextButton({draft=null}) { Text("Скасувати") }
                     Button({apply(next)},enabled=canSave && zone.allows(next)) { Text("Застосувати") }
@@ -144,17 +152,6 @@ import androidx.compose.ui.text.font.FontWeight
         if (details) Panel {
             SelectionContainer {
                 Text(state.zones.joinToString("\n\n") { it.name+"\n"+it.diagnostic }+"\n"+state.other,style=type.bodySmall)
-            }
-        }
-    }
-    Panel {
-        Text("Сценарії · попередній вигляд",style=type.titleMedium)
-        Text("Подача води   — °C   ·   вручну",style=type.labelLarge)
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            listOf("Вдома","Ніч","Поза домом").forEach { label ->
-                OutlinedButton({},Modifier.weight(1f),enabled=false,contentPadding=PaddingValues(4.dp)) {
-                    Text(label,style=type.labelMedium)
-                }
             }
         }
     }

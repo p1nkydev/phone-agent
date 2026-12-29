@@ -157,6 +157,37 @@ internal object Sharing {
         return parseZone(id,d.getString("name").trim(),d.optString("category"),available(d)==true,props(d),spec)
     }
 
+    // Re-read each selected device before dispatch. A partial batch is never retried.
+    fun scene(s:JSONObject,changes:List<HeatChange>,progress:(String)->Unit):Floors {
+        val done=mutableListOf<String>()
+        val skipped=mutableListOf<String>()
+        for ((zone,_,plan) in changes) {
+            if (zone.target==plan.raw) continue
+            progress(zone.name)
+            val fresh=devices(s).singleOrNull { it.getString("id")==zone.id && it.optString("category")=="wk" }
+                ?.let { readZone(s,it) }
+            if(fresh==null || fresh.name!=zone.name || fresh.range!=zone.range ||
+                fresh.target!=zone.target || !fresh.allows(plan.raw)) {
+                skipped.add(zone.name)
+                continue
+            }
+            val result=call(s,"/v1.1/m/thing/${zone.id}/commands",
+                JSONObject().put("commands",fresh.command(plan.raw)),true)
+            if(result=="false") skipped.add(zone.name) else done.add(zone.id)
+        }
+        if(done.isNotEmpty()) Thread.sleep(1700)
+        val after=floors(s,null,null)
+        val confirmed=changes.filter { change ->
+            change.zone.name !in skipped && after.zones.any {
+                it.id==change.zone.id && it.name==change.zone.name && it.range==change.zone.range &&
+                    it.allows(change.plan.raw) && it.target==change.plan.raw
+            }
+        }
+        val missing=changes-confirmed.toSet()
+        return after.copy(failed=missing.isNotEmpty(),message="Підтверджено ${confirmed.size} із ${changes.size}"+
+            if(missing.isEmpty()) "" else " · Не підтверджено — "+missing.joinToString { it.zone.name })
+    }
+
     fun floors(s:JSONObject,expected:HeatingZone?,raw:Int?):Floors {
         val all=devices(s).filter { it.optString("category")!="dj" }
         val candidates=all.filter { it.optString("category")=="wk" || "temp_set" in props(it) }
