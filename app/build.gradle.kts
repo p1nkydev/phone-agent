@@ -10,8 +10,8 @@ android {
         applicationId = "dev.phoneagent.lab"
         minSdk = 33
         targetSdk = 35
-        versionCode = 26
-        versionName = "0.6.0"
+        versionCode = 27
+        versionName = "0.7.0"
     }
     buildFeatures {
         compose = true
@@ -46,6 +46,7 @@ kotlin {
     jvmToolchain(17)
 }
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
     implementation("androidx.compose.material:material-icons-core")
     testImplementation("org.json:json:20240303")

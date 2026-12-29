@@ -28,6 +28,7 @@ class PhoneAgentApplication : Application() {
                 single { CallRunner(get(), get(), get(), get()) }
                 single { BridgeClient() }
                 single { RockControl(androidContext()) }
+                single { LightControl(androidContext()) }
                 single { OpenAiAccessCheck() }
                 single { DiagnosticsRunner(androidContext(), get(), get(), get(), get(), get()) }
                 viewModel { AgentViewModel(get(), get(), get(), get()) }

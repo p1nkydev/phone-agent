@@ -68,9 +68,15 @@ class BridgeActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) action()
         else { notificationAction = action; notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
-    fun toggleHome(enable: Boolean) {
+    fun toggleHome(enable: Boolean, lights: Boolean=false) {
         val intent = Intent(this, HomeReceiver::class.java)
-        if (enable) notifications { startForegroundService(intent) } else stopService(intent)
+        val selected = if(lights) HomeReceiver.lightEnabled else HomeReceiver.rockEnabled
+        if (enable) notifications {
+            startForegroundService(intent.putExtra("module",if(lights) "lights" else "vacuum"))
+        } else {
+            selected.value=false
+            if(!HomeReceiver.lightEnabled.value && !HomeReceiver.rockEnabled.value) stopService(intent)
+        }
     }
     fun startReceiver(number: String? = null) = notifications {
         if (BridgeRuntime.state.value.running || vm.state.value.testing ||
