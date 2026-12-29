@@ -126,7 +126,7 @@ internal class HeatStore(private val context:Context) {
 
 class HeatingWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
     override suspend fun doWork():Result=withContext(Dispatchers.IO) {
-        val control=applicationContext.get<LightControl>()
+        val control=(applicationContext as android.app.Application).get<LightControl>()
         if(control.heat.active.value!=null) {
             val forecast=control.heat.fetch()
             ensureActive()
