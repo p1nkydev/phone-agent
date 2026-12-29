@@ -91,17 +91,56 @@ internal object Sharing {
         return s
     }
     private fun JSONArray.items()=List(length()){getJSONObject(it)}
+    private fun flag(v:Any?):Boolean?=when(v?.toString()?.trim()?.lowercase()){
+        "true","1","online" -> true
+        "false","0","offline" -> false
+        else -> null
+    }
+    private fun available(d:JSONObject?):Boolean? {
+        if(d==null) return null
+        return listOf("online","is_online","isOnline").firstNotNullOfOrNull { flag(d.opt(it)) }
+    }
+    private fun props(d:JSONObject?):Map<String,Any?> {
+        val values=d?.opt("status")
+        return when(values) {
+            is JSONArray -> (0 until values.length()).mapNotNull { values.optJSONObject(it) }
+                .filter { it.has("code") && !it.isNull("value") }.associate { it.getString("code") to it.opt("value") }
+            is JSONObject -> values.keys().asSequence().associateWith { values.opt(it) }
+            else -> emptyMap()
+        }
+    }
+    private fun label(value:Boolean?)=when(value) { true->"онлайн"; false->"офлайн"; null->"немає даних" }
+
+    internal fun resolve(summary:JSONObject,detail:JSONObject?,failure:String?=null):Lamp {
+        val id=summary.getString("id")
+        val exact=detail?.takeIf { it.optString("id")==id }
+        val listed=available(summary)
+        val checked=available(exact)
+        val available=checked?:listed
+        val values=props(summary)+props(exact)
+        val power=flag(values["switch_led"])
+        val unknown=available==null || (available && power==null)
+        val diagnostic="Список: ${label(listed)} · Деталі: ${failure?:label(checked)}"+
+            if(available==true && power==null) " · Немає switch_led" else ""
+        return Lamp(id,summary.getString("name").trim(),available==true && !unknown,power==true,
+            values["bright_value_v2"]?.toString()?.toIntOrNull(),values["temp_value_v2"]?.toString()?.toIntOrNull(),
+            values["work_mode"] as? String,values.containsKey("colour_data_v2"),unknown,diagnostic)
+    }
+
     fun list(s:JSONObject):List<Lamp> {
         val homes=JSONArray(call(s,"/v1.0/m/life/users/homes")).items()
-        return homes.flatMap { home ->
-            JSONArray(call(s,"/v1.0/m/life/ha/home/devices",JSONObject().put("homeId",home.getString("ownerId")))).items()
-        }.filter { it.optString("category")=="dj" }.mapNotNull { d ->
-            val props=d.optJSONArray("status")?.items()?.associate { it.getString("code") to it.opt("value") }.orEmpty()
-            if("switch_led" !in props && d.optBoolean("online")) return@mapNotNull null
-            Lamp(d.getString("id"),d.getString("name").trim(),d.optBoolean("online"),props["switch_led"]==true,
-                (props["bright_value_v2"] as? Number)?.toInt(),(props["temp_value_v2"] as? Number)?.toInt(),
-                props["work_mode"] as? String,props.containsKey("colour_data_v2"))
-        }.distinctBy { it.id }.sortedWith(compareByDescending<Lamp>{it.online}.thenBy { it.name })
+        val devices=homes.flatMap { home ->
+            JSONArray(call(s,"/v1.0/m/life/ha/home/devices",JSONObject().put("homeId",home.get("ownerId").toString()))).items()
+        }.filter { it.optString("category")=="dj" }.distinctBy { it.getString("id") }
+        return devices.chunked(10).flatMap { lamps ->
+            val ids=lamps.joinToString(",") { it.getString("id") }
+            val details=runCatching {
+                JSONArray(call(s,"/v1.0/m/life/ha/devices/detail",JSONObject().put("devIds",ids))).items()
+                    .associateBy { it.getString("id") }
+            }
+            val issue=details.exceptionOrNull()?.let { (it as? LightError)?.hint?:"запит не вдався" }
+            lamps.map { resolve(it,details.getOrNull()?.get(it.getString("id")),issue) }
+        }.sortedWith(compareByDescending<Lamp>{it.online}.thenBy { it.name })
     }
     fun send(s:JSONObject,lamp:Lamp,commands:JSONArray){
         require(lamp.online && lamp.id.matches(Regex("[a-zA-Z0-9_-]+")))
