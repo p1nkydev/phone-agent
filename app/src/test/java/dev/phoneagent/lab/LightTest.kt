@@ -70,4 +70,33 @@ class LightTest {
         assertFalse(lightFailure(java.io.IOException("secret")).contains("secret"))
         assertEquals("Tuya 42",lightFailure(LightError("Tuya 42")))
     }
+    @Test fun latestReleaseWinsWhileOtherRoomsKeepTheirPlace() {
+        val queue = DimQueue()
+        assertTrue(queue.offer("a",30))
+        assertEquals("a" to 30,queue.take())
+        assertFalse(queue.offer("b",50))
+        assertFalse(queue.offer("a",70))
+        assertFalse(queue.offer("a",90))
+        queue.finish("a","stale")
+        assertTrue(queue.failures.value.isEmpty())
+        assertEquals(mapOf("a" to 90,"b" to 50),queue.pending.value)
+        assertEquals("b" to 50,queue.take())
+        queue.finish("b","timeout")
+        assertEquals("a" to 90,queue.take())
+        queue.finish("a",null)
+        assertNull(queue.take())
+        assertTrue(queue.pending.value.isEmpty())
+        assertEquals("timeout",queue.failures.value["b"])
+        assertTrue(queue.offer("b",1))
+        assertTrue(queue.failures.value.isEmpty())
+    }
+
+    @Test fun dimmerOnlyForSupportedWhiteLightsIncludingManualConflict() {
+        assertTrue(lamp.canDim())
+        assertTrue(lamp.copy(online=false, conflict=true).canDim())
+        assertFalse(lamp.copy(online=false).canDim())
+        assertFalse(lamp.copy(on=false).canDim())
+        assertFalse(lamp.copy(mode="colour").canDim())
+        assertFalse(lamp.copy(level=null).canDim())
+    }
 }

@@ -1,6 +1,7 @@
 package dev.phoneagent.lab
 
 import android.content.Context
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.*
 import android.net.*
@@ -75,7 +76,55 @@ internal fun Lamp.matches(op:String,value:Int):Boolean = online && !unknown && w
     else -> false
 }
 
+internal fun Lamp.canDim() = (online && on || conflict) && mode=="white" && level!=null
+
+// A single consumer shares the serialized Smart Life session with remote commands.
+// New gestures replace waiting values without clearing the currently displayed target.
+internal class DimQueue {
+    private val waiting = linkedMapOf<String,Int>()
+    private var running = false
+    val pending = MutableStateFlow<Map<String,Int>>(emptyMap())
+    val failures = MutableStateFlow<Map<String,String>>(emptyMap())
+
+    @Synchronized fun offer(id:String, percent:Int):Boolean {
+        require(percent in 1..100)
+        failures.value = failures.value - id
+        pending.value = pending.value + (id to percent)
+        waiting[id] = percent
+        if (running) return false
+        running = true
+        return true
+    }
+
+    @Synchronized fun take():Pair<String,Int>? {
+        val next = waiting.entries.firstOrNull()?.toPair()
+        if (next == null) running = false else waiting.remove(next.first)
+        return next
+    }
+
+    @Synchronized fun finish(id:String, error:String?) {
+        if (id in waiting) return
+        if (error != null) failures.value = failures.value + (id to error)
+        pending.value = pending.value - id
+    }
+}
+
 internal class LightControl(context:Context) {
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queue = DimQueue()
+    val pending = queue.pending
+    val failures = queue.failures
+
+    fun dim(id:String, percent:Int) {
+        if (!queue.offer(id,percent)) return
+        io.launch {
+            while (true) {
+                val (room,target) = queue.take() ?: break
+                val result = run("brightness",value=target,id=room)
+                queue.finish(room,if (result.problem) result.hint else null)
+            }
+        }
+    }
     private val cm=requireNotNull(context.getSystemService(ConnectivityManager::class.java))
     private val prefs=context.getSharedPreferences("light_route",Context.MODE_PRIVATE)
     val mobile=MutableStateFlow(prefs.getBoolean("mobile",false))
@@ -119,7 +168,7 @@ internal class LightControl(context:Context) {
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task(local=true) { user="";vault.forget();Lighting(false) }
+    fun reset()=task(local=true) { user="";vault.forget();failures.value=emptyMap();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)

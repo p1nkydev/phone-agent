@@ -3,7 +3,6 @@ package dev.phoneagent.lab
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -25,7 +24,7 @@ import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
-@Composable internal fun LightScreen(control:LightControl,activity:BridgeActivity,paired:Boolean,connect:()->Unit) {
+@Composable internal fun LightSettings(control:LightControl,activity:BridgeActivity,paired:Boolean,connect:()->Unit) {
     val ui by control.ui.collectAsStateWithLifecycle()
     val enabled by HomeReceiver.lightEnabled.collectAsStateWithLifecycle()
     val connection by HomeReceiver.label.collectAsStateWithLifecycle()
@@ -37,9 +36,7 @@ import kotlinx.coroutines.*
     var confirm by remember { mutableStateOf("") }
     val mobile by control.mobile.collectAsStateWithLifecycle()
     val token=ui.qr
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if(ui.paired && !ui.busy && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) work { control.run() }
-    }
+    val pending by control.pending.collectAsStateWithLifecycle()
     if(ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -50,7 +47,7 @@ import kotlinx.coroutines.*
         Switch(mobile,{ value ->
             control.setMobile(value)
             if(ui.paired) work { control.run() }
-        },enabled=!ui.busy)
+        },enabled=!ui.busy && pending.isEmpty())
     }
     if(!ui.paired) {
         Panel {
@@ -77,19 +74,6 @@ import kotlinx.coroutines.*
         return
     }
     var details by remember { mutableStateOf(false) }
-    val unknown=ui.lamps.count { it.unknown }
-    val online=ui.lamps.filter { it.online }
-    val lit=online.count { it.on }
-    Panel(true) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if(online.isEmpty()) "Немає підтверджених даних" else "Світиться · $lit із ${online.size}",style=type.headlineSmall,fontWeight=FontWeight.SemiBold)
-                Text("Офлайн · ${ui.lamps.size-online.size-unknown}"+(if(unknown>0) " · Невідомо · $unknown" else "")+if(ui.at>0) "     Оновлено ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ui.at))}" else "",style=type.labelMedium)
-            }
-            IconButton({work { control.run() }},enabled=!ui.busy) { Icon(Icons.Default.Refresh,"Оновити світильники") }
-        }
-        OutlinedButton({confirm="off"},Modifier.fillMaxWidth(),enabled=!ui.busy && lit>0) { Text("Вимкнути все доступне світло") }
-    }
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -111,89 +95,101 @@ import kotlinx.coroutines.*
             TextButton({ work { control.run() } },enabled=!ui.busy) { Text("Перевірити ще раз") }
         }
     }
-    if(ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено. Перевір акаунт Smart Life.")
-    ui.lamps.forEach { lamp -> key(lamp.id) {
-        LampPanel(lamp,!ui.busy) { op,value ->
-            work { control.run(op,value=value,id=lamp.id) }
-        }
-    }}
-    if(online.size<ui.lamps.size) Text("Якщо світильник офлайн, перевір настінний вимикач і Wi-Fi, потім онови список.",style=type.bodySmall)
-    TextButton({confirm="forget"},enabled=!ui.busy) { Text("Від’єднати Smart Life",color=colors.error) }
+    TextButton({confirm="forget"},enabled=!ui.busy && pending.isEmpty()) { Text("Від’єднати Smart Life",color=colors.error) }
     if(confirm.isNotEmpty()) {
-        val off=confirm=="off"
-        AlertDialog(onDismissRequest={confirm=""},title={Text(if(off) "Вимкнути світло?" else "Від’єднати Smart Life?")},
-            text={Text(if(off) "Зараз увімкнено: "+online.filter { it.on }.joinToString { it.name }+". Офлайн-пристрої буде пропущено."
-                else "Сесію буде видалено з телефона. Для відкликання доступу перевір авторизації у Smart Life.")},
+        AlertDialog(onDismissRequest={confirm=""},title={Text("Від’єднати Smart Life?")},
+            text={Text("Сесію буде видалено з телефона. Для відкликання доступу перевір авторизації у Smart Life.")},
             confirmButton={TextButton({
                 confirm=""
-                if(off) work { control.run("off",all=true) }
-                else { activity.toggleHome(false,true);work { control.reset() } }
-            }) {Text(if(off) "Вимкнути" else "Від’єднати")}},
+                activity.toggleHome(false,true)
+                work { control.reset() }
+            }) {Text("Від’єднати")}},
             dismissButton={ TextButton({confirm=""}) {Text("Скасувати")} })
     }
 }
 
-@Composable private fun LampPanel(lamp:Lamp,enabled:Boolean,send:(String,Int)->Unit) {
-    val colors=MaterialTheme.colorScheme
-    val active=lamp.online && lamp.on
-    Panel {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(40.dp).background(if(active) Color(0xffffe8b1) else colors.surfaceVariant,CircleShape),contentAlignment=Alignment.Center) {
-                Icon(Icons.Default.Star,null,tint=if(active) Color(0xff865300) else colors.onSurfaceVariant)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(lamp.name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                Text(when {
-                    lamp.conflict -> "Список і деталі не збігаються"
-                    lamp.unknown -> "Стан невідомий"
-                    !lamp.online -> "Офлайн"
-                    !lamp.on -> "Вимкнено"
-                    lamp.mode=="white" -> "Біле світло"
-                    lamp.mode=="colour" -> "Кольорове світло"
-                    else -> "Увімкнено"
-                },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-            }
-            if(lamp.online) Switch(lamp.on,{ send(if(it) "on" else "off",0) },
-                Modifier.semantics { contentDescription=lamp.name },enabled=enabled)
+@Composable internal fun LightScreen(control:LightControl, settings:()->Unit) {
+    val ui by control.ui.collectAsStateWithLifecycle()
+    val pending by control.pending.collectAsStateWithLifecycle()
+    val failures by control.failures.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    fun refresh() {
+        scope.launch(Dispatchers.IO) {
+            if (!control.run().problem) control.failures.value = emptyMap()
         }
-        if(lamp.conflict) {
-            Text("Перевір настінний вимикач. Можна надіслати команду вручну. Групові команди цю кімнату пропускають.",style=MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({send("on",0)},Modifier.weight(1f),enabled=enabled) { Text("Увімкнути") }
-                OutlinedButton({send("off",0)},Modifier.weight(1f),enabled=enabled) { Text("Вимкнути") }
-            }
-            if(lamp.mode=="white" && lamp.level!=null) {
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    listOf(30,60,100).forEach { n ->
-                        OutlinedButton({send("brightness",n)},Modifier.weight(1f),enabled=enabled) { Text("$n%") }
+    }
+    if (!ui.paired) {
+        Button(settings,Modifier.fillMaxWidth()) { Text("Підключити Smart Life") }
+        return
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (!ui.busy && pending.isEmpty() && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) refresh()
+    }
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Text("Яскравість",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+        if (ui.at>0) Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ui.at)),style=MaterialTheme.typography.labelMedium)
+        IconButton({ refresh() },enabled=!ui.busy && pending.isEmpty()) {
+            if (ui.busy && pending.isEmpty()) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
+            else Icon(Icons.Default.Refresh,"Оновити світильники")
+        }
+    }
+    if (ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено")
+    RoomGrid(ui.lamps.sortedBy { it.name }) { lamp ->
+        key(lamp.id) {
+            Dimmer(lamp,pending[lamp.id]) { control.dim(lamp.id,it) }
+        }
+    }
+    failures.forEach { (id,message) ->
+        val name = ui.lamps.find { it.id==id }?.name.orEmpty()
+        Text(if (message.startsWith(name)) message else "$name · $message",color=MaterialTheme.colorScheme.error)
+    }
+    if (ui.problem && ui.hint !in failures.values && pending.isEmpty()) Text(ui.hint,color=MaterialTheme.colorScheme.error)
+}
+
+@Composable internal fun <T> RoomGrid(items:List<T>, tile:@Composable (T)->Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 298.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.35f) 2 else 1
+        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            items.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    row.forEach { item ->
+                        Surface(Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface) {
+                            Column(Modifier.padding(horizontal=14.dp,vertical=12.dp)) { tile(item) }
+                        }
                     }
-                }
-            }
-        }
-        if(active && lamp.mode=="white") {
-            lamp.level?.let { LightLevel("Яскравість",it,1,enabled) { send("brightness",it) } }
-            lamp.warmth?.let { LightLevel("Тепле → холодне",it,0,enabled) { send("temperature",it) } }
-        }
-        if(active && lamp.rgb) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                listOf(-1 to "Білий",0 to "Червоний",35 to "Бурштин",135 to "Зелений",215 to "Синій",280 to "Фіолетовий").forEach { (h,name) ->
-                    IconButton({ if(h<0) send("white",0) else send("hue",h) },Modifier.weight(1f).semantics {contentDescription=name},enabled=enabled) {
-                        Box(Modifier.size(28.dp).background(if(h<0) Color.White else Color.hsv(h.toFloat(),.9f,.94f),CircleShape)
-                            .border(1.dp,colors.outlineVariant,CircleShape))
-                    }
+                    if (row.size<columns) Spacer(Modifier.weight(1f))
                 }
             }
         }
     }
 }
-@Composable private fun LightLevel(label:String,raw:Int,min:Int,enabled:Boolean,change:(Int)->Unit) {
-    var value by remember(raw,enabled) { mutableFloatStateOf((raw/10f).coerceIn(min.toFloat(),100f)) }
-    Column {
-        Row {
-            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-            Text("${value.roundToInt()}%",style=MaterialTheme.typography.labelLarge)
+
+@Composable private fun Dimmer(lamp:Lamp, pending:Int?, send:(Int)->Unit) {
+    var drag by remember(lamp.id) { mutableStateOf<Float?>(null) }
+    val value = drag ?: pending?.toFloat() ?: ((lamp.level?:10)/10f).coerceIn(1f,100f)
+    val type = MaterialTheme.typography
+    val colors = MaterialTheme.colorScheme
+    Text(lamp.name,style=type.titleMedium,fontWeight=FontWeight.SemiBold)
+    if (lamp.canDim() || pending!=null || drag!=null) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("${value.roundToInt()}%",style=type.headlineSmall,color=colors.primary)
+            if (pending!=null) CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp)
         }
-        Slider(value,{value=it},Modifier.semantics {contentDescription=label},enabled=enabled,
-            valueRange=min.toFloat()..100f,onValueChangeFinished={change(value.roundToInt())})
+        Slider(value,{ drag=it },Modifier.fillMaxWidth().semantics { contentDescription="Яскравість · ${lamp.name}" },
+            valueRange=1f..100f,onValueChangeFinished={
+                drag?.let { send(it.roundToInt()) }
+                drag=null
+            })
+        if (lamp.conflict) Text("Стан неточний",style=type.labelSmall,color=colors.onSurfaceVariant)
+    } else {
+        Box(Modifier.heightIn(min=76.dp),contentAlignment=Alignment.CenterStart) {
+            Text(when {
+                lamp.unknown -> "Стан невідомий"
+                !lamp.online -> "Офлайн"
+                !lamp.on -> "Вимкнено"
+                lamp.mode!="white" -> "Обери білий режим у Smart Life"
+                else -> "Яскравість недоступна"
+            },style=type.bodyMedium,color=colors.onSurfaceVariant)
+        }
     }
 }
