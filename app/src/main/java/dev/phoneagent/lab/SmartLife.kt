@@ -1,5 +1,6 @@
 package dev.phoneagent.lab
 
+import android.net.Network
 import org.json.*
 import java.net.URI
 import java.net.URLEncoder
@@ -13,6 +14,12 @@ internal class LightError(val hint: String): Exception()
 
 // Wire compatibility with tuya-device-sharing-sdk 0.2.15, CustomerApi.
 internal object Sharing {
+    // Scope the optional route to the current synchronous operation only.
+    private val route=ThreadLocal<Network>()
+    fun <T> via(network:Network,block:()->T):T {
+        route.set(network)
+        return try { block() } finally { route.remove() }
+    }
     private const val client = "HA_3y9q4ak7g4ephrvke"
     private const val login = "https://apigw.iotbing.com/v1.0/m/life/home-assistant/qrcode/tokens"
     private fun escape(v:String)=URLEncoder.encode(v,"UTF-8")
@@ -20,7 +27,7 @@ internal object Sharing {
         val uri=URI(url)
         require(uri.scheme=="https" && uri.userInfo==null &&
             listOf(".tuyaeu.com",".tuyaus.com",".tuyacn.com",".tuyain.com",".tuya.com",".iotbing.com",".tuyaeu.eu",".tuyaz.com",".tuyaus.us").any { uri.host.endsWith(it) })
-        val c=uri.toURL().openConnection() as HttpsURLConnection
+        val c=(route.get()?.openConnection(uri.toURL()) ?: uri.toURL().openConnection()) as HttpsURLConnection
         try {
             c.requestMethod=if(post) "POST" else "GET"
             c.instanceFollowRedirects=false
@@ -35,7 +42,7 @@ internal object Sharing {
             }
             if(c.responseCode !in 200..299) throw LightError("Smart Life · HTTP ${c.responseCode}")
             val data=JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            if(!data.optBoolean("success")) throw LightError("Smart Life · код ${data.optInt("code")}. Перевір авторизацію.")
+            if(!data.optBoolean("success")) throw LightError("Smart Life · код ${data.optInt("code")}.")
             return data
         } finally { c.disconnect() }
     }
@@ -56,7 +63,8 @@ internal object Sharing {
     fun signature(hash:String,headers:Map<String,String>,data:String)=mac(hash,
         headers.filterValues { it.isNotEmpty() }.entries.joinToString("||") { it.key+"="+it.value } + data)
     fun encode(secret:String,plain:String):String {
-        val nonce=ByteArray(12).also(rng::nextBytes)
+        val alphabet="ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678"
+        val nonce=ByteArray(12){ alphabet[rng.nextInt(alphabet.length)].code.toByte() }
         val c=Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE,SecretKeySpec(secret.toByteArray(),"AES"),GCMParameterSpec(128,nonce))
         return (nonce+c.doFinal(plain.toByteArray())).b64()
@@ -78,7 +86,9 @@ internal object Sharing {
         val query=if(!post && enc.isNotEmpty()) "?encdata="+escape(enc) else ""
         val result=http(session.getString("endpoint")+path+query,post,headers,
             if(post) JSONObject().put("encdata",enc).toString() else null)
-        return if(result.isNull("result") || result.optString("result").isEmpty()) "" else decode(key,result.getString("result"))
+        if(result.isNull("result") || result.optString("result").isEmpty()) return ""
+        if(post && result.opt("result") is Boolean) return result.getBoolean("result").toString()
+        return decode(key,result.getString("result"))
     }
     fun session(vault:RockVault):JSONObject {
         val s=vault.read()
@@ -116,15 +126,21 @@ internal object Sharing {
         val exact=detail?.takeIf { it.optString("id")==id }
         val listed=available(summary)
         val checked=available(exact)
-        val available=checked?:listed
+        val conflict=listed!=null && checked!=null && listed!=checked
+        val available=if(conflict) null else checked?:listed
         val values=props(summary)+props(exact)
         val power=flag(values["switch_led"])
         val unknown=available==null || (available && power==null)
-        val diagnostic="Список: ${label(listed)} · Деталі: ${failure?:label(checked)}"+
+        fun describe(d:JSONObject?,status:Boolean?):String {
+            val p=props(d)
+            return listOfNotNull(label(status),when(flag(p["switch_led"])) { true->"увімкнено"; false->"вимкнено";null->null },
+                p["bright_value_v2"]?.toString()?.toIntOrNull()?.let { "${it/10.0}%" }).joinToString(", ")
+        }
+        val diagnostic="Список: ${describe(summary,listed)}\nДеталі: ${failure?:describe(exact,checked)}"+
             if(available==true && power==null) " · Немає switch_led" else ""
         return Lamp(id,summary.getString("name").trim(),available==true && !unknown,power==true,
             values["bright_value_v2"]?.toString()?.toIntOrNull(),values["temp_value_v2"]?.toString()?.toIntOrNull(),
-            values["work_mode"] as? String,values.containsKey("colour_data_v2"),unknown,diagnostic)
+            values["work_mode"] as? String,values.containsKey("colour_data_v2"),unknown,diagnostic,conflict)
     }
 
     fun list(s:JSONObject):List<Lamp> {
@@ -143,7 +159,7 @@ internal object Sharing {
         }.sortedWith(compareByDescending<Lamp>{it.online}.thenBy { it.name })
     }
     fun send(s:JSONObject,lamp:Lamp,commands:JSONArray){
-        require(lamp.online && lamp.id.matches(Regex("[a-zA-Z0-9_-]+")))
+        require((lamp.online || lamp.conflict) && lamp.id.matches(Regex("[a-zA-Z0-9_-]+")))
         val result=call(s,"/v1.1/m/thing/${lamp.id}/commands",JSONObject().put("commands",commands),true)
         if(result=="false") throw LightError("Smart Life відхилив команду.")
     }
