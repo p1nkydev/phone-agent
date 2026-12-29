@@ -10,6 +10,8 @@
     <application
         android:name=".PhoneAgentApplication"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_personal_agent"
+        android:roundIcon="@mipmap/ic_personal_agent"
         android:label="Personal Agent"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">

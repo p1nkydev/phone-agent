@@ -9,7 +9,7 @@ internal data class TempRange(val factor:Int,val min:Int,val max:Int,val step:In
 }
 
 internal data class HeatingZone(val id:String,val name:String,val online:Boolean,val current:Double?,
-    val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String) {
+    val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String,val humidity:Double?=null) {
     fun allows(raw:Int) = online && reason.isEmpty() && range!=null && range.valid(raw)
     fun adjust(from:Int,direction:Int):Int? {
         val step=range?.step ?: return null
@@ -45,6 +45,29 @@ private fun JSONObject.range():TempRange? {
     return TempRange(f,min,max,step)
 }
 
+private val humidityCodes=listOf("humidity_current","humidity_value","va_humidity",
+    "current_humidity","humidity_indoor","indoor_humidity","room_humidity","humidity","hum_current","hum_value")
+
+internal fun relativeHumidity(values:Map<String,Any?>,spec:JSONObject):Double? =
+    humidityCodes.firstNotNullOfOrNull { code ->
+        val raw=values[code]?.toString()?.toDoubleOrNull() ?: return@firstNotNullOfOrNull null
+        val field=spec.field("status",code)
+        val unit=field?.optString("unit").orEmpty().lowercase().replace(" ","").replace('％','%')
+        if(unit !in setOf("","%","%rh","rh%","rh")) return@firstNotNullOfOrNull null
+        val factor=when(field?.opt("scale")?.toString()) {
+            null,"0" -> 1
+            "1" -> 10
+            "2" -> 100
+            else -> return@firstNotNullOfOrNull null
+        }
+        if(raw < (field?.optDouble("min",0.0)?:0.0) || raw > (field?.optDouble("max",100.0*factor)?:100.0*factor))
+            return@firstNotNullOfOrNull null
+        (raw/factor).takeIf { it in 0.0..100.0 }
+    }
+
+internal fun humidityLabel(value:Double?)=if(value==null) "—" else
+    String.format(Locale.US,"%.1f",value).removeSuffix(".0").replace('.',',')+"%"
+
 internal fun parseZone(id:String,name:String,category:String,online:Boolean,
     values:Map<String,Any?>,spec:JSONObject):HeatingZone {
     val currentSpec=spec.field("status","temp_current")
@@ -71,8 +94,12 @@ internal fun parseZone(id:String,name:String,category:String,online:Boolean,
         for (code in listOf("temp_current","temp_set","mode","switch","work_state","child_lock")) {
             if (code in values) append("\n$code = ${values[code]}")
         }
+        for (code in humidityCodes.filter { it in values }) {
+            append("\n$code = ${values[code]} · ${spec.field("status",code)}")
+        }
         append("\nДатчик $currentSpec\nЦіль $targetSpec\nЗапис $writeSpec")
     }
     val viewRange=if(reason.isEmpty()) range else targetSpec?.range() ?: range
-    return HeatingZone(id,name,online,current,target?.takeIf { viewRange?.valid(it)==true },viewRange,reason,info)
+    return HeatingZone(id,name,online,current,target?.takeIf { viewRange?.valid(it)==true },viewRange,reason,info,
+        if(online) relativeHumidity(values,spec) else null)
 }
