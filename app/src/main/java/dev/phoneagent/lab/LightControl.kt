@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.*
 
 internal data class Lamp(val id:String,val name:String,val online:Boolean,val on:Boolean,
-    val level:Int?,val warmth:Int?,val mode:String?,val rgb:Boolean) {
+    val level:Int?,val warmth:Int?,val mode:String?,val rgb:Boolean,val unknown:Boolean=false,val diagnostic:String="") {
     fun report()=JSONObject().put("name",name).put("online",online).apply {
         if(online) {
             put("on",on)
@@ -91,7 +91,11 @@ internal class LightControl(context:Context) {
             try { Sharing.send(s,lamp,commands) } catch(e:Exception) { failed.add(lamp.name) }
         }
         Thread.sleep(1100)
-        val after=Sharing.list(s)
+        var after=Sharing.list(s)
+        if(active.any { sent -> after.none { it.id==sent.id && it.online } }) {
+            Thread.sleep(1400)
+            after=Sharing.list(s)
+        }
         for(lamp in active) {
             val actual=after.find { it.id==lamp.id && it.online }
             val ok=actual!=null && when(op) {
@@ -108,13 +112,13 @@ internal class LightControl(context:Context) {
         val message=buildList {
             if(failed.isNotEmpty()) add("Не підтверджено: "+failed.distinct().joinToString())
             else add(if(op=="hue") "Кольоровий режим увімкнено" else "Стан оновлено")
-            if(skipped.isNotEmpty()) add("Пропущено офлайн: "+skipped.joinToString())
+            if(skipped.isNotEmpty()) add("Пропущено недоступні: "+skipped.joinToString())
         }.joinToString(" · ")
         Lighting(true,after,hint=message,problem=failed.isNotEmpty(),at=System.currentTimeMillis())
     }
     fun remote(cmd:JSONObject,names:List<String>):JSONObject {
         val result=run(cmd.getString("operation"),names,cmd.optInt("value"),cmd.optBoolean("all"))
         return if(result.problem) JSONObject().put("issue",result.hint)
-        else JSONObject().put("lights",JSONArray(result.lamps.map { it.report() })).put("note",result.hint)
+        else JSONObject().put("lights",JSONArray(result.lamps.map { it.report() })).put("note",listOf(result.hint, result.lamps.filter { it.unknown }.joinToString { it.name }.let { if(it.isBlank()) "" else "Стан невідомий: $it" }).filter { it.isNotBlank() }.joinToString(" · "))
     }
 }

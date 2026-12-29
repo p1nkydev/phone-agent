@@ -37,7 +37,7 @@ import kotlinx.coroutines.*
     var confirm by remember { mutableStateOf("") }
     val token=ui.qr
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if(ui.paired && !ui.busy && System.currentTimeMillis()-ui.at>10000) work { control.run() }
+        if(ui.paired && !ui.busy && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) work { control.run() }
     }
     if(ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
@@ -65,13 +65,15 @@ import kotlinx.coroutines.*
         }
         return
     }
+    var details by remember { mutableStateOf(false) }
+    val unknown=ui.lamps.count { it.unknown }
     val online=ui.lamps.filter { it.online }
     val lit=online.count { it.on }
     Panel(true) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Світиться · $lit із ${online.size}",style=type.headlineSmall,fontWeight=FontWeight.SemiBold)
-                Text("Офлайн · ${ui.lamps.size-online.size}"+if(ui.at>0) "     Оновлено ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ui.at))}" else "",style=type.labelMedium)
+                Text("Офлайн · ${ui.lamps.size-online.size-unknown}"+(if(unknown>0) " · Невідомо · $unknown" else "")+if(ui.at>0) "     Оновлено ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ui.at))}" else "",style=type.labelMedium)
             }
             IconButton({work { control.run() }},enabled=!ui.busy) { Icon(Icons.Default.Refresh,"Оновити світильники") }
         }
@@ -88,9 +90,19 @@ import kotlinx.coroutines.*
         }
         Text("Дозволяє читати назви й стан світильників та керувати ними через фоновий приймач.",style=type.bodySmall)
     }
-    if(ui.lamps.isEmpty() && !ui.busy) Text("Світильників не знайдено. Перевір акаунт Smart Life.")
+    if(ui.lamps.isNotEmpty()) {
+        TextButton({ details=!details }) { Text(if(details) "Сховати діагностику" else "Діагностика зв’язку") }
+        if(details) Panel {
+            ui.lamps.forEach {
+                Text(it.name,style=type.titleSmall)
+                Text(it.diagnostic,style=type.bodySmall)
+            }
+            TextButton({ work { control.run() } },enabled=!ui.busy) { Text("Перевірити ще раз") }
+        }
+    }
+    if(ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено. Перевір акаунт Smart Life.")
     ui.lamps.forEach { lamp -> key(lamp.id) {
-        LampPanel(lamp,!ui.busy && !ui.problem) { op,value ->
+        LampPanel(lamp,!ui.busy) { op,value ->
             work { control.run(op,value=value,id=lamp.id) }
         }
     }}
@@ -121,6 +133,7 @@ import kotlinx.coroutines.*
             Column(Modifier.weight(1f)) {
                 Text(lamp.name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                 Text(when {
+                    lamp.unknown -> "Стан невідомий"
                     !lamp.online -> "Офлайн"
                     !lamp.on -> "Вимкнено"
                     lamp.mode=="white" -> "Біле світло"

@@ -26,4 +26,26 @@ class LightTest {
             Sharing.signature("abc",linkedMapOf("X-appKey" to "abc","X-requestId" to "example","X-sid" to "","X-time" to "12","X-token" to "token"),"data"))
         assertEquals("Світло",Sharing.decode(key,Sharing.encode(key,"Світло")))
     }
+
+    private fun summary()=org.json.JSONObject("""{"id":"abc","name":"Вітальня ","online":false,"status":[{"code":"switch_led","value":true},{"code":"bright_value_v2","value":1000},{"code":"work_mode","value":"white"}]}""")
+    @Test fun detailsResolveStaleOfflineAndKeepWhiteControls() {
+        val detail=org.json.JSONObject("""{"id":"abc","online":true,"status":{"bright_value_v2":300}}""")
+        val result=Sharing.resolve(summary(),detail)
+        assertTrue(result.online && result.on)
+        assertEquals("Вітальня",result.name)
+        assertEquals(300,result.level!!)
+        assertEquals("white",result.mode)
+        assertFalse(Sharing.resolve(summary(),detail.put("id","other")).online)
+    }
+    @Test fun missingStatusIsNotOfflineAndCannotSwitch() {
+        val entry=summary().apply { remove("online") }
+        val lamp=Sharing.resolve(entry,null)
+        assertTrue(lamp.unknown)
+        assertThrows(IllegalArgumentException::class.java) { lightCommands(lamp,"on",0) }
+        assertTrue(Sharing.resolve(entry.put("online",1),null).online)
+        assertTrue(Sharing.resolve(entry.put("online","1"),null).online)
+        val switchedOff=Sharing.resolve(entry,org.json.JSONObject("""{"id":"abc","online":0}"""))
+        assertFalse(switchedOff.unknown || switchedOff.online)
+        assertTrue(Sharing.resolve(entry.apply { remove("status") },null).unknown)
+    }
 }
