@@ -138,4 +138,42 @@ class LightTest {
         assertNull(zone(false).adjust(245,1))
         assertNull(zone(mode="auto").adjust(245,-1))
     }
+
+    @Test fun forecastOnlyAdjustsSmartModeAndNeverCompounds() {
+        val z=zone()
+        val warm=Outlook(0,0.0,List(12){6.0})
+        val cold=Outlook(0,0.0,List(12){-7.0})
+        fun plan(scene:Scene,w:Outlook,t:Long=0L,room:HeatingZone=z.copy(current=24.5)) =
+            suggest(room,scene,245,Climate(),45.0,w,t).raw
+        assertEquals(240,plan(Scene.SMART,warm))
+        assertEquals(250,plan(Scene.SMART,cold))
+        assertEquals(250,plan(Scene.SMART,cold,room=z.copy(target=250)))
+        assertEquals(245,plan(Scene.SMART,cold,6000000L))
+        assertEquals(245,plan(Scene.SMART,warm,room=z))
+        assertEquals(245,plan(Scene.SMART,cold,room=z.copy(current=25.0)))
+        listOf(Scene.AWAY,Scene.NIGHT,Scene.HOME).forEach { assertEquals(245,plan(it,warm)) }
+    }
+
+    @Test fun areaSupplyAndLagAdjustLookAhead() {
+        val normal=horizon(Climate(),45.0,24.0)
+        assertTrue(normal<horizon(Climate(30.0),45.0,24.0))
+        assertTrue(normal<horizon(Climate(),35.0,24.0))
+        assertTrue(normal>horizon(Climate(lag=2.0),45.0,24.0))
+        assertTrue(zone().copy(name="Ванна").initialOptIn())
+        assertTrue(zone().copy(name="Коридор ").initialOptIn())
+        assertFalse(zone().initialOptIn())
+        assertEquals(235,scenarioTarget(zone(),245,Scene.NIGHT))
+        assertEquals(225,scenarioTarget(zone(),245,Scene.AWAY))
+    }
+    @Test fun forecastUsesCompleteFutureHoursOnly() {
+        val hours=org.json.JSONArray()
+        val temps=org.json.JSONArray()
+        for(i in 0..12) { hours.put(i*3600); temps.put(i) }
+        val data=org.json.JSONObject().put("current",org.json.JSONObject().put("time",1800).put("temperature_2m",3))
+            .put("hourly",org.json.JSONObject().put("time",hours).put("temperature_2m",temps))
+        assertEquals(6.0,parseWeather(data,1800000).next[5],0.0)
+        assertThrows(IllegalArgumentException::class.java) { parseWeather(data,9000000) }
+        temps.put(3,org.json.JSONObject.NULL)
+        assertThrows(Exception::class.java) { parseWeather(data,1800000) }
+    }
 }
