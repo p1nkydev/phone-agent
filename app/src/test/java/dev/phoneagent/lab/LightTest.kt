@@ -49,7 +49,11 @@ class LightTest {
         assertTrue(Sharing.resolve(entry.put("online",1),null).online)
         assertTrue(Sharing.resolve(entry.put("online","1"),null).online)
         val switchedOff=Sharing.resolve(entry,org.json.JSONObject("""{"id":"abc","online":0}"""))
-        assertFalse(switchedOff.unknown || switchedOff.online)
+        assertTrue(switchedOff.conflict && switchedOff.unknown)
+        assertFalse(switchedOff.online)
+        val bothOffline=Sharing.resolve(summary(),org.json.JSONObject("""{"id":"abc","online":0}"""))
+        assertFalse(bothOffline.online || bothOffline.conflict || bothOffline.unknown)
+        assertThrows(IllegalArgumentException::class.java) { lightCommands(bothOffline,"on",0) }
         assertTrue(Sharing.resolve(entry.apply { remove("status") },null).unknown)
     }
 
