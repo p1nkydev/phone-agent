@@ -159,6 +159,7 @@ import androidx.compose.ui.text.font.FontWeight
         TextButton(connect) { Text(if(account.paired) "Мережа й обліковий запис" else "Підключити Smart Life") }
     }
     if(account.paired) {
+        HistorySettings(control.heat.history)
         OutlinedButton({
             details=true
             scope.launch(Dispatchers.IO) { control.loadFloors() }
@@ -172,4 +173,28 @@ import androidx.compose.ui.text.font.FontWeight
             }
         }
     }
+}
+
+@Composable private fun HistorySettings(history:HistoryStore) {
+    val enabled by history.enabled.collectAsStateWithLifecycle()
+    val issue by history.problem.collectAsStateWithLifecycle()
+    val scope=rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var disable by remember { mutableStateOf(false) }
+    Panel {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("Самокалібрування",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            Switch(enabled,{ value ->
+                if(value) scope.launch(Dispatchers.IO) { history.reset(true) }
+                else { disable=true;confirm=true }
+            })
+        }
+        Text("Приблизно кожні 30 хв, також у ручному режимі. До 14 днів, 672 виміри на кімнату. Історія тільки на телефоні. Впливає лише на режим «За прогнозом».",style=MaterialTheme.typography.bodySmall)
+        if(issue.isNotEmpty()) Text(issue,color=MaterialTheme.colorScheme.error)
+        if(enabled) TextButton({disable=false;confirm=true}) { Text("Очистити історію") }
+    }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(if(disable) "Вимкнути й очистити?" else "Очистити історію?")},
+        text={Text("Оцінки часу реакції буде скинуто для всіх кімнат. Температури та сценарії збережуться.")},
+        confirmButton={TextButton({val on=!disable;confirm=false;scope.launch(Dispatchers.IO) { history.reset(on) }}) {Text("Очистити")}},
+        dismissButton={TextButton({confirm=false}) {Text("Назад")}})
 }

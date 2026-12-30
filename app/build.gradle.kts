@@ -10,8 +10,8 @@ android {
         applicationId = "dev.phoneagent.lab"
         minSdk = 33
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.9.1"
+        versionCode = 35
+        versionName = "0.10.0"
     }
     buildFeatures {
         compose = true
