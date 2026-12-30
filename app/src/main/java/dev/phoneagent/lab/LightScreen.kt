@@ -74,6 +74,15 @@ import kotlinx.coroutines.*
         }
         return
     }
+    val collecting by control.usage.enabled.collectAsStateWithLifecycle()
+    Panel {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("Статистика світла",Modifier.weight(1f),style=type.titleMedium)
+            Switch(collecting,{ on -> work { control.usage.setEnabled(on) } })
+        }
+        Text("Перевірка стану приблизно кожні 30 хв через обрану мережу. Вимкнення зупинить збір. Добові підсумки зберігаються на телефоні до року.",style=type.bodySmall)
+        TextButton({ confirm="usage" }) { Text("Очистити статистику світла") }
+    }
     var details by remember { mutableStateOf(false) }
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -97,7 +106,12 @@ import kotlinx.coroutines.*
         }
     }
     TextButton({confirm="forget"},enabled=!ui.busy && pending.isEmpty()) { Text("Від’єднати Smart Life",color=colors.error) }
-    if(confirm.isNotEmpty()) {
+    if(confirm=="usage") {
+        AlertDialog(onDismissRequest={confirm=""},title={Text("Очистити статистику світла?")},
+            text={Text("Усі збережені підсумки світла буде видалено.")},
+            confirmButton={TextButton({ confirm=""; work { control.usage.erase() } }) {Text("Очистити")}},
+            dismissButton={TextButton({confirm=""}) {Text("Скасувати")}})
+    } else if(confirm=="forget") {
         AlertDialog(onDismissRequest={confirm=""},title={Text("Від’єднати Smart Life?")},
             text={Text("Сесію буде видалено з телефона. Для відкликання доступу перевір авторизації у Smart Life.")},
             confirmButton={TextButton({
@@ -127,6 +141,7 @@ import kotlinx.coroutines.*
         if (!ui.busy && pending.isEmpty() && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) refresh()
     }
     RefreshRooms("Яскравість",ui.at,ui.busy && pending.isEmpty(),!ui.busy && pending.isEmpty(),{ refresh() }) {
+        LightStatsButton(control,ui.lamps)
         if (ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено")
         RoomGrid(ui.lamps.sortedBy { it.name }, { roomSurface(it.name,it.canDim()) }) { lamp ->
             key(lamp.id) {

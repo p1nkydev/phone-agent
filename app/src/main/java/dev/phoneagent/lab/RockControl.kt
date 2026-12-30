@@ -96,6 +96,12 @@ internal class RockControl(context: Context) {
     val lastWet get()=prefs.getBoolean("wet",false)
     val lastPasses get()=prefs.getInt("passes",1)
     val cloth=ClothMonitor(context)
+    val records=CleanUsage(context.applicationContext)
+
+    @Synchronized fun loadUsage() {
+        if(!vault.paired || cloth.state.value!=null || cloth.starting.value) return
+        RockWire(vault.read()).connected { records.sync { method,args -> rpc(method,args) } }
+    }
     private val vault = RockVault(context)
     private var login: RockLogin? = null
     val ui = MutableStateFlow(RockUi(vault.paired))
@@ -117,7 +123,7 @@ internal class RockControl(context: Context) {
         login = null
         readOrAct("status",emptyList(),1,0,null)
     }
-    fun forget() = task { cloth.end(); vault.forget(); login=null; RockUi(false) }
+    fun forget() = task { cloth.end(); records.clear(); vault.forget(); login=null; RockUi(false) }
     fun run(action: String="status",names: List<String> = emptyList(),passes: Int=1,fan: Int=0,
             expected: List<Zone>?=null,water:Int=200) = task {
         if(!vault.paired) throw RockIssue("Підключи Roborock на телефоні.")
