@@ -30,6 +30,11 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
     fun work(block: ()->Unit) { scope.launch(Dispatchers.IO) { block() } }
     val colors=MaterialTheme.colorScheme
     val type=MaterialTheme.typography
+    val cloth=rock.cloth
+    val interval by cloth.interval.collectAsStateWithLifecycle()
+    val monitor by cloth.state.collectAsStateWithLifecycle()
+    val starting by cloth.starting.collectAsStateWithLifecycle()
+    val warning by cloth.warning.collectAsStateWithLifecycle()
     val snap=ui.snapshot
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var fan by rememberSaveable { mutableIntStateOf(0) }
@@ -50,7 +55,7 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                 delay(15000)
                 val current=rock.ui.value
                 val last=current.snapshot ?: continue
-                if(!current.busy && !current.problem && last.state !in listOf(3,8) &&
+                if(cloth.state.value==null && !current.busy && !current.problem && last.state !in listOf(3,8) &&
                     System.currentTimeMillis()-last.at>=14000) withContext(Dispatchers.IO) { rock.run() }
             }
         }
@@ -59,7 +64,7 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
         Button(connect,Modifier.fillMaxWidth()) { Text("Підключити Roborock") }
         return
     }
-    val idle=snap!=null && snap.state in listOf(3,8)
+    val idle=snap!=null && !snap.paused && snap.state in listOf(3,8)
     val mop=snap?.mop ?: MopStatus()
     val modeReady=!wet || mop.ready
     fun action(command:String) { work { rock.run(command) } }
@@ -100,9 +105,18 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                         }
                     }
                 }
+                monitor?.let { m ->
+                    Text(when {
+                        m.due -> "Промий серветку, поверни тримач і продовж прибирання."
+                        else -> "До промивання ≈ ${kotlin.math.ceil(m.interval+m.baseline-m.last).toInt()} м²"
+                    },style=type.titleSmall,color=colors.primary)
+                    if(snap.paused) Button({work { rock.continueWet() }},Modifier.fillMaxWidth(),enabled=!ui.busy) {
+                        Text(if(m.due) "Серветка готова · Продовжити" else "Продовжити")
+                    }
+                }
                 if(!idle) {
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        if(snap.state!=10) Button({action("pause")},enabled=!ui.busy) {Text("Пауза")}
+                        if(!snap.paused) Button({action("pause")},enabled=!ui.busy) {Text("Пауза")}
                         OutlinedButton({action("stop")},enabled=!ui.busy) {Text("Стоп")}
                         if(snap.state!=6) OutlinedButton({action("dock")},enabled=!ui.busy) {Text("На базу")}
                     }
@@ -123,6 +137,11 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                     }
                 }
                 if(wet) {
+                    Text(if(interval>0) "Автопауза й нагадування · кожні $interval м²" else "Автопауза вимкнена",style=type.labelLarge)
+                    if(warning.isNotBlank() && interval>0) {
+                        Text(warning,color=colors.error)
+                        TextButton({cloth.settings()}) {Text("Налаштувати сповіщення")}
+                    }
                     if(!mop.ready) {
                         Text(requireNotNull(mop.issue)+" й онови стан.",style=type.bodyMedium,color=colors.error)
                         OutlinedButton({action("status")},enabled=!ui.busy) {Text("Перевірити ще раз")}
@@ -169,11 +188,13 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                 val count=passes
                 val strength=fan
                 val water=if(wet) flow else 200
-                work { rock.run("clean",chosen,count,strength,rooms,water) }
-            },enabled=valid && !ui.busy && !ui.problem && snap?.error==0 && modeReady,
+                if(wet && interval>0) activity.notifications {
+                    cloth.launch(WetStart(chosen,count,strength,rooms,water))
+                } else work { rock.run("clean",chosen,count,strength,rooms,water) }
+            },enabled=valid && monitor==null && !starting && !ui.busy && !ui.problem && snap?.error==0 && modeReady,
                 modifier=Modifier.fillMaxWidth().padding(bottom=8.dp).heightIn(min=54.dp)) {
                 Text(when {
-                    ui.busy -> "Перевіряю…"
+                    ui.busy || starting -> "Перевіряю…"
                     ui.problem -> "Онови стан робота"
                     !modeReady -> "Перевір комплект для миття"
                     !valid -> "Вибери кімнати"

@@ -1,6 +1,9 @@
 package dev.phoneagent.lab
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,49 +77,62 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
     val weather=forecast?.takeIf { it.fresh(time) }
     val type=MaterialTheme.typography
     var scene by remember { mutableStateOf<Scene?>(null) }
-    var water by remember { mutableStateOf(false) }
-    Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface,modifier=Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+    val ready=idle && !state.busy && !state.failed && state.zones.isNotEmpty()
+    val colors=MaterialTheme.colorScheme
+    Surface(shape=RoundedCornerShape(22.dp),color=colors.surface,modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Івано-Франківськ",style=type.labelMedium)
+                    Text("Івано-Франківськ",style=type.labelMedium,color=colors.onSurfaceVariant)
                     Text(when {
                         weather!=null -> degreesLabel(weather.now)+" → "+degreesLabel(weather.next[5])+" за 6 год"
                         loading -> "Оновлення…"
                         else -> "Без прогнозу"
-                    },style=type.titleSmall)
+                    },style=type.titleMedium)
                 }
-                OutlinedButton({water=true},enabled=idle && !state.busy) { Text("Подача "+supply.label()+"°") }
-            }
-            val ready=idle && !state.busy && !state.failed && state.zones.isNotEmpty()
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
-                FilterChip(selected=auto==null,onClick={
-                    if(auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
-                },enabled=idle,label={Text("Вручну")},modifier=Modifier.weight(1f))
-                FilterChip(selected=auto!=null,onClick={scene=Scene.SMART},enabled=ready,
-                    label={Text("За прогнозом")},modifier=Modifier.weight(1.45f))
-            }
-            if(auto!=null) Text("Авто · до ±0,5 °C. Натисни «За прогнозом», щоб змінити базу.",style=type.bodySmall)
-            Text("Разові сценарії",style=type.labelMedium)
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
-                Scene.entries.filterNot { it==Scene.SMART }.forEach { item ->
-                    OutlinedButton({scene=item},enabled=ready,modifier=Modifier.weight(if(item==Scene.AWAY) 1.35f else 1f),
-                        contentPadding=PaddingValues(horizontal=3.dp,vertical=4.dp)) { Text(item.title,style=type.labelMedium) }
+                Column(horizontalAlignment=Alignment.End) {
+                    Text("Подача води",style=type.labelMedium,color=colors.onSurfaceVariant)
+                    Text(supply.label()+" °C",style=type.titleMedium)
                 }
+            }
+            Row(Modifier.fillMaxWidth().background(colors.surfaceVariant,RoundedCornerShape(16.dp)).padding(4.dp)) {
+                listOf("Вручну","За прогнозом").forEachIndexed { index,label ->
+                    val chosen=(auto!=null)==(index==1)
+                    Surface(onClick={
+                        if(index==1) scene=Scene.SMART
+                        else if(auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
+                    },enabled=if(index==0) idle else ready,shape=RoundedCornerShape(13.dp),
+                        color=if(chosen) colors.primary else colors.surfaceVariant,
+                        modifier=Modifier.weight(1f).semantics { selected=chosen }) {
+                        Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
+                            Text(label,style=type.labelLarge)
+                        }
+                    }
+                }
+            }
+            if(auto!=null) TextButton({scene=Scene.SMART},enabled=ready,contentPadding=PaddingValues(0.dp)) {
+                Text("Змінити базові температури · ±0,5 °C")
             }
             if(notice.isNotBlank()) Text(notice,style=type.bodySmall)
-            Text("Прогноз · Open-Meteo.com",style=type.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-    if(water) {
-        var text by remember { mutableStateOf(supply.label()) }
-        AlertDialog(onDismissRequest={water=false},title={Text("Подача води")},text={
-            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Numeric(text,"Фактична температура, °C") {text=it}
-                Text("Введи значення, виставлене на колекторі. Застосунок використовує його для прогнозу. Клапан регулюється вручну.")
+            HorizontalDivider()
+            Text("Разові сценарії",style=type.titleSmall)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Scene.entries.filterNot { it==Scene.SMART }.forEach { item ->
+                    Surface(onClick={scene=item},enabled=ready,modifier=Modifier.weight(1f),
+                        shape=RoundedCornerShape(16.dp),color=colors.primaryContainer) {
+                        Column(Modifier.padding(vertical=12.dp,horizontal=3.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                            verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Icon(when(item) {
+                                Scene.HOME -> Icons.Default.Home
+                                Scene.NIGHT -> Icons.Default.Star
+                                else -> Icons.Default.Place
+                            },null,Modifier.size(21.dp))
+                            Text(item.title,style=type.labelMedium)
+                        }
+                    }
+                }
             }
-        },confirmButton={Button({heat.setSupply(requireNotNull(text.number())); water=false},enabled=(text.number()?:0.0) in 5.0..90.0) {Text("Зберегти")}},
-            dismissButton={TextButton({water=false}) {Text("Скасувати")}})
+        }
     }
     scene?.let { chosen ->
         ScenarioPreview(heat,state,chosen,weather,supply,time,{scene=null}) { changes,automatic ->
@@ -217,4 +233,24 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
         else -> "Оцінка за станом нагріву термостата."
     },style=type.bodySmall)
     Text("Рахуємо час до стійкого підвищення на 0,2 °C. Довгі перерви між вимірами пропускаємо.",style=type.bodySmall)
+}
+
+@Composable internal fun SupplySettings(heat:HeatStore) {
+    val supply by heat.supply.collectAsStateWithLifecycle()
+    var water by remember { mutableStateOf(false) }
+    Panel {
+        Text("Параметри опалення",style=MaterialTheme.typography.titleMedium)
+        OutlinedButton({water=true},Modifier.fillMaxWidth()) { Text("Подача води · "+supply.label()+" °C   ·   Змінити") }
+        Text("Прогноз для Івано-Франківська · Open-Meteo.com",style=MaterialTheme.typography.bodySmall)
+    }
+    if(water) {
+        var text by remember { mutableStateOf(supply.label()) }
+        AlertDialog(onDismissRequest={water=false},title={Text("Подача води")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Numeric(text,"Фактична температура, °C") {text=it}
+                Text("Введи значення, виставлене на колекторі. Застосунок використовує його для прогнозу. Клапан регулюється вручну.")
+            }
+        },confirmButton={Button({heat.setSupply(requireNotNull(text.number())); water=false},enabled=(text.number()?:0.0) in 5.0..90.0) {Text("Зберегти")}},
+            dismissButton={TextButton({water=false}) {Text("Скасувати")}})
+    }
 }

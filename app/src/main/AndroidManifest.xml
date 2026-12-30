@@ -21,6 +21,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".MopWatch" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Monitor an active user-started wet room cleaning, pause the vacuum at selected area intervals and alert the user to rinse the cloth." />
+        </service>
         <service android:name=".HomeReceiver" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled, visible smart home command receiver for the paired vacuum" />
         </service>
