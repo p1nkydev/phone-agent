@@ -166,10 +166,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                 key(section) {
                                 if(section==2) FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                 else if(section==1) LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
-                                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=24.dp),
-                                    verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                                    House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
-                                }
+                                else House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
                                 }
                             }
                             Page.FLOOR_SETTINGS -> FloorSettings(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
@@ -715,109 +712,6 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable private fun House(rock: RockControl,activity: BridgeActivity,connect: ()->Unit) {
-    val ui by rock.ui.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    fun work(block: ()->Unit) { scope.launch(Dispatchers.IO) { block() } }
-    val colors=MaterialTheme.colorScheme
-    val type=MaterialTheme.typography
-    val snap=ui.snapshot
-    var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var fan by rememberSaveable { mutableIntStateOf(0) }
-    var passes by rememberSaveable { mutableIntStateOf(1) }
-    val rooms=snap?.rooms.orEmpty()
-    val names=rooms.map { it.name }
-    val valid=selected.isNotEmpty() && selected.all { name -> names.count { it==name }==1 }
-    LaunchedEffect(rooms) { if(snap!=null && !valid) selected=arrayListOf() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if(ui.paired && !ui.busy && System.currentTimeMillis()-(snap?.at ?: 0L)>30000) work { rock.run() }
-    }
-    LaunchedEffect(ui.paired,activity) {
-        if(ui.paired) activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while(isActive) {
-                delay(15000)
-                val current=rock.ui.value
-                val last=current.snapshot ?: continue
-                if(!current.busy && !current.problem && last.state !in listOf(3,8) &&
-                    System.currentTimeMillis()-last.at>=14000) withContext(Dispatchers.IO) { rock.run() }
-            }
-        }
-    }
-    if(ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(ui.hint.isNotBlank()) Text(ui.hint,color=if(ui.problem) colors.error else colors.primary,style=type.bodyMedium)
-    if(!ui.paired) {
-        Button(connect,Modifier.fillMaxWidth()) { Text("Підключити Roborock") }
-        return
-    }
-    Panel(true) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text("Roborock S5 Max",style=type.labelLarge)
-                Text(snap?.title ?: "Стан невідомий",style=type.headlineSmall,fontWeight=FontWeight.Bold)
-                if(snap!=null) {
-                    val time=DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snap.at))
-                    Text("${snap.battery}%  ·  $time",style=type.bodyMedium)
-                    val mode = when(snap.fan) {
-                        101 -> "Тихо"
-                        102 -> "Баланс"
-                        103 -> "Турбо"
-                        104 -> "Макс."
-                        else -> null
-                    }
-                    if(mode!=null) Text("Потужність · $mode",style=type.labelMedium)
-                    LinearProgressIndicator(progress={snap.battery/100f},modifier=Modifier.padding(top=5.dp).fillMaxWidth(.8f))
-                }
-            }
-            RobotArt()
-            IconButton({ work { rock.run() } },enabled=!ui.busy) { Icon(Icons.Default.Refresh,"Оновити стан") }
-        }
-        if(snap!=null && snap.state !in listOf(3,8)) {
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                if(snap.state!=10) Button({ work { rock.run("pause") } },enabled=!ui.busy) { Text("Пауза") }
-                OutlinedButton({ work { rock.run("stop") } },enabled=!ui.busy) { Text("Стоп") }
-            }
-        }
-        if(snap!=null && snap.state !in listOf(6,8)) OutlinedButton({ work { rock.run("dock") } },enabled=!ui.busy) { Text("На базу") }
-    }
-    if(snap!=null && snap.state in listOf(3,8)) Panel {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Text("Кімнати",Modifier.weight(1f),style=type.titleLarge,fontWeight=FontWeight.SemiBold)
-            if(names.isNotEmpty()) TextButton({ selected=if(selected.size==names.size) arrayListOf() else ArrayList(names) }) {
-                Text(if(selected.size==names.size) "Скинути" else "Вибрати всі")
-            }
-        }
-        if(names.isEmpty()) Text("Немає підписаних кімнат. Перевір карту в Roborock і підключи акаунт знову.")
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            names.forEach { name ->
-                FilterChip(selected=name in selected,onClick={
-                    selected=ArrayList(if(name in selected) selected-name else selected+name)
-                },label={Text(name)},leadingIcon=if(name in selected) {{ Icon(Icons.Default.Check,null,Modifier.size(18.dp)) }} else null)
-            }
-        }
-        HorizontalDivider()
-        Text("Потужність",style=type.titleMedium)
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            listOf(0 to "Поточна",101 to "Тихо",102 to "Баланс",103 to "Турбо",104 to "Макс.").forEach { (v,title) ->
-                FilterChip(fan==v,{ fan=v },{Text(title)})
-            }
-        }
-        if(fan!=0) Text("Змінить режим і в Roborock.",style=type.bodySmall)
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text("Проходи",Modifier.weight(1f),style=type.titleMedium)
-            (1..3).forEach { n -> FilterChip(passes==n,{ passes=n },{Text("$n×")}) }
-        }
-        Button(onClick={
-            val chosen=selected.toList()
-            val count=passes
-            val power=fan
-            work { rock.run("clean",chosen,count,power,rooms) }
-        },enabled=valid && !ui.busy && !ui.problem && snap.error==0,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
-            Text(when(selected.size) { 0 -> "Вибери кімнати"; 1 -> "Прибрати · ${selected.first()}"; else -> "Прибрати · вибрано ${selected.size}" })
-        }
-    }
-}
-
 @Composable private fun VacuumSettings(rock: RockControl,activity: BridgeActivity,paired: Boolean,connect: ()->Unit) {
     val ui by rock.ui.collectAsStateWithLifecycle()
     val receiver by HomeReceiver.rockEnabled.collectAsStateWithLifecycle()
@@ -873,7 +767,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         dismissButton={ TextButton({ forget=false }) { Text("Скасувати") } })
 }
 
-@Composable private fun RobotArt() {
+@Composable internal fun RobotArt() {
     val ink=MaterialTheme.colorScheme.onPrimaryContainer
     val accent=MaterialTheme.colorScheme.primary
     val surface=MaterialTheme.colorScheme.surface

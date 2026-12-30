@@ -9,7 +9,8 @@ import org.json.JSONObject
 
 internal data class Zone(val id: Int,val name: String,val ref: String)
 internal data class Snapshot(val state: Int,val battery: Int,val error: Int,val fan: Int,
-    val rooms: List<Zone>,val at: Long=System.currentTimeMillis()) {
+    val rooms: List<Zone>,val at: Long=System.currentTimeMillis(),
+    val mop:MopStatus=MopStatus(),val seconds:Int=0,val area:Double=0.0) {
     val title get() = when {
         error!=0 -> "Помилка $error"
         state==8 -> "На базі"
@@ -33,6 +34,57 @@ internal fun resolveRooms(names: List<String>, rooms: List<Zone>): List<Int> {
     }
     if(ids.distinct().size!=ids.size) throw RockIssue("Кімнати повторюються.")
     return ids
+}
+
+internal data class MopStatus(val tank:Boolean?=null,val bracket:Boolean?=null,val flow:Int?=null) {
+    val ready get()=tank==true && bracket==true
+    val issue get()=when {
+        tank==false && bracket==false -> "Встанови бак і тримач швабри"
+        tank==false -> "Встанови бак для води"
+        bracket==false -> "Встанови тримач швабри"
+        !ready -> "Не вдалося визначити бак або тримач"
+        else -> null
+    }
+    companion object {
+        fun read(s:JSONObject):MopStatus {
+            fun flag(key:String)=when(s.opt(key)?.toString()) {
+                "1","true" -> true
+                "0","false" -> false
+                else -> null
+            }
+            return MopStatus(flag("water_box_status"),flag("water_box_carriage_status"),
+                s.opt("water_box_mode")?.toString()?.toIntOrNull())
+        }
+    }
+}
+
+// A detached bracket makes a dry start possible even on firmware that rejects
+// pump commands without the mop. Never infer attachment from a saved flow.
+internal fun prepareCleaning(fan:Int,water:Int,status:()->JSONObject,send:(String,Int)->Unit) {
+    require(water in 200..203 && (fan==0 || fan in 101..104))
+    fun checkReady(s:JSONObject):MopStatus {
+        if(s.optInt("state",-1) !in listOf(3,8) || s.optInt("error_code",-1)!=0)
+            throw RockIssue("Робот зайнятий або має помилку. Онови стан.")
+        val mop=MopStatus.read(s)
+        if(water!=200 && !mop.ready) throw RockIssue(requireNotNull(mop.issue)+". Онови стан.")
+        return mop
+    }
+    val before=status()
+    val mop=checkReady(before)
+    if(fan==0 && before.optInt("fan_power")==105) throw RockIssue("Вибери потужність всмоктування в параметрах прибирання.")
+    val setFan=fan!=0 && fan!=before.optInt("fan_power")
+    val needFlow=water!=200 || mop.bracket!=false
+    if(setFan) send("set_custom_mode",fan)
+    if(needFlow && (mop.flow!=water || setFan)) send("set_water_box_custom_mode",water)
+    if(!setFan && (!needFlow || mop.flow==water)) return
+    repeat(3) {
+        val actual=status()
+        val now=checkReady(actual)
+        if((water==200 && now.bracket==false || now.flow==water) &&
+            (fan==0 || actual.optInt("fan_power")==fan)) return
+        if(it<2) Thread.sleep(450)
+    }
+    throw RockIssue("Робот не підтвердив параметри. Прибирання не запущено. Перевір налаштування Roborock.")
 }
 
 internal class RockControl(context: Context) {
@@ -59,11 +111,11 @@ internal class RockControl(context: Context) {
     }
     fun forget() = task { vault.forget(); login=null; RockUi(false) }
     fun run(action: String="status",names: List<String> = emptyList(),passes: Int=1,fan: Int=0,
-            expected: List<Zone>?=null) = task {
+            expected: List<Zone>?=null,water:Int=200) = task {
         if(!vault.paired) throw RockIssue("Підключи Roborock на телефоні.")
-        readOrAct(action,names,passes,fan,expected)
+        readOrAct(action,names,passes,fan,expected,water)
     }
-    private fun readOrAct(action: String,names: List<String>,passes: Int,fan: Int,expected: List<Zone>?): RockUi {
+    private fun readOrAct(action: String,names: List<String>,passes: Int,fan: Int,expected: List<Zone>?,water:Int=200): RockUi {
         val cfg = vault.read()
         val labels = cfg.getJSONObject("names")
         return RockWire(cfg).connected {
@@ -88,14 +140,11 @@ internal class RockControl(context: Context) {
                 "dock" -> rpc("app_charge")
                 "status" -> rooms=zones()
                 "clean" -> {
-                    val before=status()
-                    if(before.getInt("state") !in listOf(3,8) || before.optInt("error_code")!=0)
-                        throw RockIssue("Робот зайнятий або має помилку. Онови стан.")
                     rooms=zones()
                     if(expected!=null && expected!=rooms) throw RockIssue("Карта змінилась. Онови список кімнат.")
                     val ids=resolveRooms(names,rooms)
                     require(passes in 1..3 && (fan==0 || fan in 101..104))
-                    if(fan!=0 && fan!=before.optInt("fan_power")) rpc("set_custom_mode",JSONArray().put(fan))
+                    prepareCleaning(fan,water,::status) { method,value -> rpc(method,JSONArray().put(value)) }
                     rpc("app_segment_clean",JSONArray().put(JSONObject().put("segments",JSONArray(ids)).put("repeat",passes)))
                 }
                 else -> throw RockIssue("Невідома команда.")
@@ -106,8 +155,14 @@ internal class RockControl(context: Context) {
                 Thread.sleep(1700)
                 s=status()
             }
-            RockUi(true,snapshot=Snapshot(s.getInt("state"),s.getInt("battery"),s.optInt("error_code"),
-                s.optInt("fan_power"),rooms),hint=if(action=="status") "" else "Робот підтвердив команду")
+            val pending=action=="clean" && s.optInt("state") !in listOf(5,17,18)
+            RockUi(true,problem=pending,snapshot=Snapshot(s.getInt("state"),s.getInt("battery"),s.optInt("error_code"),
+                s.optInt("fan_power"),rooms,mop=MopStatus.read(s),seconds=s.optInt("clean_time"),
+                area=s.optLong("clean_area")/1000000.0),hint=when {
+                    action=="status" -> ""
+                    pending -> "Старт ще не підтверджено. Онови стан."
+                    else -> "Робот підтвердив команду"
+                })
         }
     }
 }
