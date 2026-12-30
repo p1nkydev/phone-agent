@@ -71,6 +71,7 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             RefreshRooms("Roborock S5 Max",snap?.at?:0L,ui.busy,!ui.busy,{ action("status") }) {
+                RobotStatsButton(rock,!ui.busy && monitor==null && !starting)
                 if(ui.problem || snap==null && !ui.busy) {
                     Text(ui.hint.ifBlank { "Немає актуальних даних" },color=colors.error)
                     OutlinedButton({action("status")},enabled=!ui.busy) { Text("Оновити стан") }

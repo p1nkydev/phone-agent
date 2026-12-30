@@ -149,11 +149,22 @@ internal class LightControl(context:Context) {
     private val vault=RockVault(context,"lights")
     private var user=""
     val ui=MutableStateFlow(Lighting(vault.paired))
+    val usage=LightUsage(context.applicationContext)
+    init { if(vault.paired) usage.schedule() }
+
+    @Synchronized fun sampleLights() {
+        if(!vault.paired || !usage.enabled.value) return
+        val lamps=runCatching { routed { Sharing.list(Sharing.session(vault)) } }.getOrDefault(emptyList())
+        usage.record(lamps)
+    }
     @Synchronized private fun task(local:Boolean=false,block:()->Lighting):Lighting {
         ui.value=ui.value.copy(busy=true,problem=false,hint="")
         val next=try { if(local) block() else routed(block) } catch(e:Exception) {
             ui.value.copy(paired=vault.paired,busy=false,problem=true,
                 hint=lightFailure(e))
+        }
+        if(!local && next.paired && usage.enabled.value) {
+            runCatching { usage.record(if(next.problem) emptyList() else next.lamps) }
         }
         ui.value=next
         return next
@@ -269,15 +280,17 @@ internal class LightControl(context:Context) {
     }
     fun finish()=task {
         vault.save(Sharing.signIn(user,requireNotNull(ui.value.qr)))
+        usage.schedule()
         user=""
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task(local=true) { heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
+    fun reset()=task(local=true) { usage.clear(); heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)
         if(op=="status") return@task Lighting(true,current,at=System.currentTimeMillis())
+        runCatching { usage.record(current) }
         val targets=if(id!=null) listOf(current.single { it.id==id }) else selectLamps(current,rooms,all)
         val active=targets.filter { it.online || (id!=null && it.conflict) }
         val skipped=(targets-active.toSet()).map { it.name }
