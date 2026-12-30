@@ -22,6 +22,18 @@ private const val RINSE="wet_rinse"
 private const val ALERT=94
 private const val MAX_RUN=10800000L
 
+internal class RinseReminder {
+    private var first:Long?=null
+    private var repeated=false
+    fun shouldNotify(due:Boolean,now:Long):Boolean {
+        if(!due) { first=null; repeated=false; return false }
+        val sent=first
+        if(sent==null) { first=now;return true }
+        if(!repeated && now-sent>=120000L) { repeated=true;return true }
+        return false
+    }
+}
+
 internal enum class ClothStep { TRACK, PAUSE, WAIT, END }
 
 internal data class ClothSession(val interval:Int,val water:Int,val start:Long,val baseline:Double=0.0,
@@ -138,7 +150,7 @@ internal class MopWatch:Service() {
             val lock=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"personal:mop")
             try {
                 val request=monitor.take() ?: return@launch
-                if(!monitor.allowed()) { monitor.end();return@launch }
+                if(!monitor.allowed()) { monitor.end(); monitor.warning.value="Увімкни звук нагадувань."; return@launch }
                 lock.acquire(MAX_RUN)
                 val result=rock.run("clean",request.names,request.passes,request.fan,request.rooms,request.water)
                 if(result.problem) {
@@ -146,10 +158,10 @@ internal class MopWatch:Service() {
                     monitor.alert("Перевір Roborock","Автопауза не активна. "+result.hint)
                     return@launch
                 }
+                ensureActive()
                 monitor.begin(request.water)
                 var failures=0
-                var notifiedAt=0L
-                var alerts=0
+                val reminder=RinseReminder()
                 while(isActive) {
                     val old=monitor.state.value ?: break
                     if(System.currentTimeMillis()-old.start>MAX_RUN || !monitor.allowed()) {
@@ -172,12 +184,9 @@ internal class MopWatch:Service() {
                     }
                     val current=monitor.state.value ?: break
                     val now=System.currentTimeMillis()
-                    if(current.due && (alerts==0 || alerts==1 && now-notifiedAt>=120000L)) {
+                    if(reminder.shouldNotify(current.due,now)) {
                         monitor.alert("Roborock на паузі · ${current.last.toInt()} м²","Промий або заміни серветку. Встанови тримач і натисни «Продовжити».")
-                        notifiedAt=now
-                        alerts++
                     }
-                    if(!current.due) alerts=0
                     val label=when {
                         current.due -> "Чекаю на заміну серветки"
                         current.paused -> "На паузі"
@@ -206,7 +215,7 @@ internal class MopWatch:Service() {
     }
 }
 
-@Composable internal fun MopPreferences(rock:RockControl) {
+@Composable internal fun MopPreferences(rock:RockControl,activity:BridgeActivity) {
     val cloth=rock.cloth
     val interval by cloth.interval.collectAsState()
     val running by cloth.state.collectAsState()
@@ -223,6 +232,13 @@ internal class MopWatch:Service() {
             Slider(draft,{draft=it},enabled=editable,valueRange=5f..60f,steps=10,
                 onValueChangeFinished={cloth.configure(draft.roundToInt())})
             Text("Тільки для миття, запущеного тут. Робот чекатиме на тебе. Якщо пауза триває, нагадаємо ще раз через 2 хв.",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton({
+                activity.notifications {
+                    cloth.channels()
+                    if(cloth.allowed()) cloth.alert("Тест · Roborock","Так звучить нагадування про серветку. Робот не запускався.")
+                    else cloth.settings()
+                }
+            },enabled=editable) { Text("Перевірити сповіщення") }
             TextButton({cloth.settings()}) { Text("Звук і вібрація") }
         }
     }

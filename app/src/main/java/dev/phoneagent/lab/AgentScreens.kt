@@ -769,7 +769,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         }
         return
     }
-    MopPreferences(rock)
+    MopPreferences(rock,activity)
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

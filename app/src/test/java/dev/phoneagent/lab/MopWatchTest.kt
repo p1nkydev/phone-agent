@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MopWatchTest {
+    @Test fun rinseAlertRepeatsOnceAfterTwoMinutesAndResetsOnResume() {
+        val r=RinseReminder()
+        assertFalse(r.shouldNotify(false,0))
+        assertTrue(r.shouldNotify(true,100))
+        assertFalse(r.shouldNotify(true,120099))
+        assertTrue(r.shouldNotify(true,120100))
+        assertFalse(r.shouldNotify(true,250000))
+        assertFalse(r.shouldNotify(false,300000))
+        assertTrue(r.shouldNotify(true,400000))
+    }
     private val run=ClothSession(20,202,100L)
     private fun status(area:Double,state:Int=18)=Snapshot(state,85,0,102,emptyList(),200L,
         MopStatus(true,true,202),100,area,3)
