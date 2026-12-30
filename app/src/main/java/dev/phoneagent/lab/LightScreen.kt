@@ -160,7 +160,7 @@ import kotlinx.coroutines.*
 
 }
 
-@Composable internal fun <T> RoomGrid(items:List<T>, background:@Composable (T)->Color, tile:@Composable (T)->Unit) {
+@Composable internal fun <T> RoomGrid(items:List<T>, background:@Composable (T)->Color, tileModifier:(T)->Modifier={Modifier}, tile:@Composable (T)->Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 298.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.35f) 2 else 1
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -168,7 +168,7 @@ import kotlinx.coroutines.*
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     row.forEach { item ->
                         Surface(Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(20.dp),color=background(item),contentColor=MaterialTheme.colorScheme.onSurface) {
-                            Column(Modifier.padding(horizontal=14.dp,vertical=12.dp)) { tile(item) }
+                            Column(tileModifier(item).padding(horizontal=14.dp,vertical=12.dp)) { tile(item) }
                         }
                     }
                     if (row.size<columns) Spacer(Modifier.weight(1f))
