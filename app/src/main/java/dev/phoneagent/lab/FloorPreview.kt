@@ -159,6 +159,7 @@ import androidx.compose.ui.text.font.FontWeight
         TextButton(connect) { Text(if(account.paired) "Мережа й обліковий запис" else "Підключити Smart Life") }
     }
     if(account.paired) {
+        SupplySettings(control.heat)
         HistorySettings(control.heat.history)
         OutlinedButton({
             details=true

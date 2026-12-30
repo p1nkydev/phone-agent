@@ -5,6 +5,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import org.koin.android.ext.android.get
 import kotlinx.coroutines.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -49,7 +51,20 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val rock = remember { activity.get<RockControl>() }
     val tabs = listOf(Page.HOME,Page.HOUSE,Page.SETTINGS)
     val prefs = remember { activity.getSharedPreferences("navigation",0) }
+    val pager=rememberPagerState(initialPage=prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0).coerceIn(0,2)) { 3 }
+    val pagerScope=rememberCoroutineScope()
+    val sections=listOf("Прибирання","Світло","Підлога")
+    val destinations=listOf(Page.VACUUM_SETTINGS,Page.LIGHT_SETTINGS,Page.FLOOR_SETTINGS)
+    LaunchedEffect(pager.settledPage) { prefs.edit().putInt("house_tab",pager.settledPage).apply() }
     var page by rememberSaveable { mutableStateOf(if(activity.intent.getBooleanExtra("home",false) || prefs.getBoolean("house",false)) Page.HOUSE else Page.HOME) }
+    val openRobot by activity.openRobot.collectAsStateWithLifecycle()
+    LaunchedEffect(openRobot) {
+        if(openRobot) {
+            page=Page.HOUSE
+            pager.scrollToPage(0)
+            activity.openRobot.value=false
+        }
+    }
     LaunchedEffect(page) {
         if(page==Page.HOME || page==Page.HOUSE) prefs.edit().putBoolean("house",page==Page.HOUSE).apply()
     }
@@ -90,6 +105,9 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+                        if(page==Page.HOUSE) IconButton({navigate(destinations[pager.currentPage])}) {
+                            Icon(Icons.Default.Settings,"Налаштування · "+sections[pager.currentPage])
+                        }
                         if(page==Page.HOME) IconButton(onClick={ navigate(Page.HISTORY) }) {
                             Icon(Icons.Default.DateRange,"Історія дзвінків")
                         }
@@ -150,11 +168,10 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                 }
                             }
                             Page.HOUSE -> {
-                                var section by rememberSaveable { mutableStateOf(prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0)) }
                                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(28.dp)).padding(4.dp)) {
-                                    listOf("Прибирання","Світло","Підлога").forEachIndexed { i,label ->
-                                        val chosen=section==i
-                                        Surface(onClick={ section=i; prefs.edit().putInt("house_tab",section).apply() },
+                                    sections.forEachIndexed { i,label ->
+                                        val chosen=pager.currentPage==i
+                                        Surface(onClick={ pagerScope.launch { pager.animateScrollToPage(i) } },
                                             modifier=Modifier.weight(1f),shape=RoundedCornerShape(24.dp),
                                             color=if(chosen) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent) {
                                             Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
@@ -163,10 +180,13 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                         }
                                     }
                                 }
-                                key(section) {
-                                if(section==2) FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
-                                else if(section==1) LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
-                                else House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
+                                HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth(),
+                                    pageSpacing=16.dp,verticalAlignment=Alignment.Top) { section ->
+                                    when(section) {
+                                        2 -> FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
+                                        1 -> LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
+                                        else -> House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
+                                    }
                                 }
                             }
                             Page.FLOOR_SETTINGS -> FloorSettings(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
@@ -749,6 +769,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         }
         return
     }
+    MopPreferences(rock,activity)
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -10,10 +10,12 @@ import org.json.JSONObject
 internal data class Zone(val id: Int,val name: String,val ref: String)
 internal data class Snapshot(val state: Int,val battery: Int,val error: Int,val fan: Int,
     val rooms: List<Zone>,val at: Long=System.currentTimeMillis(),
-    val mop:MopStatus=MopStatus(),val seconds:Int=0,val area:Double=0.0) {
+    val mop:MopStatus=MopStatus(),val seconds:Int=0,val area:Double=0.0,val cleaning:Int=0) {
+    val paused get()=state==10 || (state==3 && cleaning==3)
     val title get() = when {
         error!=0 -> "Помилка $error"
         state==8 -> "На базі"
+        paused -> "На паузі"
         state==3 -> "Очікує"
         state==6 -> "Повертається"
         state==10 -> "На паузі"
@@ -63,7 +65,7 @@ internal data class MopStatus(val tank:Boolean?=null,val bracket:Boolean?=null,v
 internal fun prepareCleaning(fan:Int,water:Int,status:()->JSONObject,send:(String,Int)->Unit) {
     require(water in 200..203 && (fan==0 || fan in 101..104))
     fun checkReady(s:JSONObject):MopStatus {
-        if(s.optInt("state",-1) !in listOf(3,8) || s.optInt("error_code",-1)!=0)
+        if(s.optInt("in_cleaning",0)==3 || s.optInt("state",-1) !in listOf(3,8) || s.optInt("error_code",-1)!=0)
             throw RockIssue("Робот зайнятий або має помилку. Онови стан.")
         val mop=MopStatus.read(s)
         if(water!=200 && !mop.ready) throw RockIssue(requireNotNull(mop.issue)+". Онови стан.")
@@ -88,6 +90,7 @@ internal fun prepareCleaning(fan:Int,water:Int,status:()->JSONObject,send:(Strin
 }
 
 internal class RockControl(context: Context) {
+    val cloth=ClothMonitor(context)
     private val vault = RockVault(context)
     private var login: RockLogin? = null
     val ui = MutableStateFlow(RockUi(vault.paired))
@@ -109,11 +112,52 @@ internal class RockControl(context: Context) {
         login = null
         readOrAct("status",emptyList(),1,0,null)
     }
-    fun forget() = task { vault.forget(); login=null; RockUi(false) }
+    fun forget() = task { cloth.end(); vault.forget(); login=null; RockUi(false) }
     fun run(action: String="status",names: List<String> = emptyList(),passes: Int=1,fan: Int=0,
             expected: List<Zone>?=null,water:Int=200) = task {
         if(!vault.paired) throw RockIssue("Підключи Roborock на телефоні.")
-        readOrAct(action,names,passes,fan,expected,water)
+        readOrAct(action,names,passes,fan,expected,water).also { if(action in listOf("stop","dock")) cloth.end() }
+    }
+    @Synchronized fun inspectCloth(resume:Boolean=false):Snapshot? {
+        val session=cloth.state.value ?: return null
+        if(!vault.paired) return null
+        return RockWire(vault.read()).connected {
+            fun read():Snapshot {
+                val raw=rpc("get_status")
+                val s=if(raw is JSONArray) raw.getJSONObject(0) else raw as JSONObject
+                return Snapshot(s.getInt("state"),s.getInt("battery"),s.getInt("error_code"),s.optInt("fan_power"),
+                    ui.value.snapshot?.rooms.orEmpty(),mop=MopStatus.read(s),seconds=s.getInt("clean_time"),
+                    area=s.getLong("clean_area")/1000000.0,cleaning=s.optInt("in_cleaning"))
+            }
+            var s=read()
+            val decision=session.check(s)
+            if(resume) {
+                if(decision!=ClothStep.WAIT || !s.mop.ready || s.mop.flow!=session.water)
+                    throw RockIssue("Перевір паузу, бак і тримач. Відновлення не виконано.")
+                rpc("resume_segment_clean")
+                Thread.sleep(1400)
+                s=read()
+            } else if(decision==ClothStep.PAUSE && cloth.state.value==session && cloth.allowed()) {
+                rpc("app_pause")
+                Thread.sleep(1100)
+                s=read()
+                if(!s.paused) {
+                    Thread.sleep(1300)
+                    s=read()
+                }
+                if(!s.paused) throw RockIssue("Паузу не підтверджено. Перевір робот.")
+            }
+            if(cloth.state.value==session) {
+                cloth.accept(session,s)
+                ui.value=RockUi(true,snapshot=s)
+            }
+            s
+        }
+    }
+    fun continueWet()=task {
+        val s=inspectCloth(true) ?: throw RockIssue("Онови стан робота.")
+        if(s.state !in listOf(5,18)) throw RockIssue("Продовження не підтверджено. Онови стан.")
+        RockUi(true,snapshot=s)
     }
     private fun readOrAct(action: String,names: List<String>,passes: Int,fan: Int,expected: List<Zone>?,water:Int=200): RockUi {
         val cfg = vault.read()
@@ -158,7 +202,7 @@ internal class RockControl(context: Context) {
             val pending=action=="clean" && s.optInt("state") !in listOf(5,17,18)
             RockUi(true,problem=pending,snapshot=Snapshot(s.getInt("state"),s.getInt("battery"),s.optInt("error_code"),
                 s.optInt("fan_power"),rooms,mop=MopStatus.read(s),seconds=s.optInt("clean_time"),
-                area=s.optLong("clean_area")/1000000.0),hint=when {
+                area=s.optLong("clean_area")/1000000.0,cleaning=s.optInt("in_cleaning")),hint=when {
                     action=="status" -> ""
                     pending -> "Старт ще не підтверджено. Онови стан."
                     else -> "Робот підтвердив команду"

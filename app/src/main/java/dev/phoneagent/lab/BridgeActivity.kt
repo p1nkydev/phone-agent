@@ -43,15 +43,21 @@ private val AgentDark = darkColorScheme(
 )
 
 class BridgeActivity : ComponentActivity() {
+    internal val openRobot=kotlinx.coroutines.flow.MutableStateFlow(false)
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        if(intent.getBooleanExtra("open_robot",false)) openRobot.value=true
+    }
     private val vm: AgentViewModel by viewModel()
     private var notificationAction: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val action = notificationAction
         notificationAction = null
-        if (granted) action?.invoke() else vm.message("Дозволь сповіщення для роботи Phone Agent.")
+        if (granted) action?.invoke() else android.widget.Toast.makeText(this,"Запуск скасовано. Дозволь сповіщення Personal Agent у налаштуваннях Android.",android.widget.Toast.LENGTH_LONG).show()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if(savedInstanceState==null) openRobot.value=intent.getBooleanExtra("open_robot",false)
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) AgentDark else AgentLight) {
@@ -64,7 +70,7 @@ class BridgeActivity : ComponentActivity() {
         ShellRuntime.initialize(this)
         vm.refresh()
     }
-    private fun notifications(action: () -> Unit) {
+    internal fun notifications(action: () -> Unit) {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) action()
         else { notificationAction = action; notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
