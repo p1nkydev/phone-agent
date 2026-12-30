@@ -15,6 +15,7 @@ private const val JOB="forecast-floor"
 
 internal class HeatStore(private val context:Context) {
     private val prefs=context.getSharedPreferences("heat_profiles",Context.MODE_PRIVATE)
+    val history=HistoryStore(context)
     val weather=MutableStateFlow<Outlook?>(null)
     val loading=MutableStateFlow(false)
     val active=MutableStateFlow(prefs.getString("active",null))
@@ -26,7 +27,7 @@ internal class HeatStore(private val context:Context) {
         supply.value=n
     }
     fun climate(id:String)=Climate(prefs.getFloat("$id.area",0f).toDouble().takeIf { it>0 },
-        prefs.getFloat("$id.lag",4f).toDouble())
+        prefs.getFloat("$id.lag",4f).toDouble(),history.logs.value[id]?.fit)
     fun saveRoom(id:String,room:Climate) {
         require(room.lag in 1.0..12.0 && (room.area==null || room.area in .5..500.0))
         prefs.edit().putFloat("$id.area",room.area?.toFloat()?:0f).putFloat("$id.lag",room.lag.toFloat()).apply()
@@ -80,6 +81,7 @@ internal class HeatStore(private val context:Context) {
     }
     fun clear() {
         stop()
+        history.forget()
         prefs.edit().clear().apply()
         supply.value=45.0
     }

@@ -159,6 +159,22 @@ internal class LightControl(context:Context) {
         return next
     }
     val heat=HeatStore(context.applicationContext)
+    init { if(vault.paired && heat.active.value!=null) heat.history.schedule() }
+    // Passive sampling is independent of the weather worker and never dispatches commands.
+    @Synchronized fun observeFloors() {
+        if(!vault.paired || !heat.history.enabled.value) return
+        try {
+            val snapshot=routed { Sharing.floors(Sharing.session(vault),null,null) }
+            heat.history.record(snapshot.zones,heat.supply.value)
+        } catch(e:Exception) {
+            heat.history.record(emptyList(),heat.supply.value)
+            heat.history.problem.value="Пропущено вимір · "+lightFailure(e)
+        }
+    }
+    private fun observe(snapshot:Floors) {
+        if(snapshot.zones.isNotEmpty()) heat.history.schedule()
+        heat.history.record(snapshot.zones,heat.supply.value)
+    }
     val applying=MutableStateFlow(false)
     private fun dispatch(scene:Scene,changes:List<HeatChange>,auto:Boolean,tick:Boolean) {
         if(!vault.paired || changes.isEmpty()) return
@@ -179,6 +195,7 @@ internal class LightControl(context:Context) {
                 }
             } else heat.stop("Частину змін не підтверджено · автоматику зупинено")
             floors.value=result
+            if(!result.failed) observe(result)
         } catch(e:Exception) {
             heat.stop("Автоматику зупинено. Перевір фактичні значення.")
             floors.value=floors.value.copy(busy=false,failed=true,message=lightFailure(e)+" · деякі кімнати могли змінитися")
@@ -199,6 +216,7 @@ internal class LightControl(context:Context) {
         if(!vault.paired || !forecast.fresh(System.currentTimeMillis())) return
         try {
             val current=routed { Sharing.floors(Sharing.session(vault),null,null) }
+            observe(current)
             val changes=heat.automatic(scene,current.zones,forecast)
             if(changes.isEmpty()) floors.value=current
             else dispatch(scene,changes,true,true)
@@ -214,7 +232,7 @@ internal class LightControl(context:Context) {
         if(expected!=null && heat.active.value!=null) stopHeating()
         floors.value=floors.value.copy(busy=true,message="",failed=false)
         floors.value=try {
-            routed { Sharing.floors(Sharing.session(vault),expected,raw) }
+            routed { Sharing.floors(Sharing.session(vault),expected,raw) }.also { if(!it.failed) observe(it) }
         } catch(e:Exception) {
             floors.value.copy(busy=false,failed=true,message=lightFailure(e)+" · онови дані перед наступною зміною")
         }

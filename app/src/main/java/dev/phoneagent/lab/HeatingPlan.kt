@@ -7,7 +7,7 @@ internal enum class Scene(val title:String,val setback:Double) {
     SMART("За прогнозом",0.0), HOME("Вдома",0.0), NIGHT("Ніч",1.0), AWAY("Поза домом",2.0)
 }
 
-internal data class Climate(val area:Double?=null,val lag:Double=4.0)
+internal data class Climate(val area:Double?=null,val lag:Double=4.0,val learned:ResponseFit?=null)
 internal data class Outlook(val at:Long,val now:Double,val next:List<Double>) {
     fun fresh(time:Long) = time-at in 0L..5400000L && next.size>=12
 }
@@ -35,6 +35,12 @@ internal data class HeatChange(val zone:HeatingZone,val base:Int,val plan:Sugges
 // Estimate a look-ahead window, not a heat-loss calculation. Measured lag
 // dominates. Area is a weak proxy when different rooms share similar flow.
 internal fun horizon(room:Climate,supply:Double,base:Double):Int {
+    val fit=room.learned
+    if(fit?.hours!=null && fit.head!=null) {
+        // The observed response already includes the room size and original supply.
+        val ratio=(fit.head/(supply-base).coerceAtLeast(5.0)).coerceIn(.7,1.6)
+        return (fit.hours*ratio).roundToInt().coerceIn(1,12)
+    }
     val mass=sqrt((room.area?:15.0)/15.0).coerceIn(.8,1.25)
     val response=(21.0/(supply-base).coerceAtLeast(5.0)).coerceIn(.7,1.6)
     return (room.lag*mass*response).roundToInt().coerceIn(1,12)

@@ -24,24 +24,33 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
 }
 
 @Composable internal fun RoomClimate(heat:HeatStore,zone:HeatingZone,enabled:Boolean) {
-    var climate by remember(zone.id) { mutableStateOf(heat.climate(zone.id)) }
+    val logs by heat.history.logs.collectAsStateWithLifecycle()
+    val enabledLearning by heat.history.enabled.collectAsStateWithLifecycle()
+    val log=logs[zone.id]
+    var revision by remember(zone.id) { mutableIntStateOf(0) }
+    val climate=remember(zone.id,log,revision) { heat.climate(zone.id) }
+    val learned=log?.fit?.hours
+    val status=when {
+        !enabledLearning -> "Параметри"
+        learned!=null -> "≈ "+learned.label()+" год"
+        else -> "Калібрування"
+    }
     var open by remember { mutableStateOf(false) }
     TextButton({open=true},enabled=enabled,contentPadding=PaddingValues(horizontal=6.dp)) {
-        Text(climate.area?.let { it.label()+" м² · "+climate.lag.label()+" год" }?:"+ Площа",style=MaterialTheme.typography.labelMedium)
+        Text(status,style=MaterialTheme.typography.labelMedium)
     }
     if(open) {
         var area by remember { mutableStateOf(climate.area?.label().orEmpty()) }
-        var lag by remember { mutableStateOf(climate.lag.label()) }
-        val valid=(area.isBlank() || (area.number()?:0.0) in .5..500.0) && (lag.number()?:0.0) in 1.0..12.0
+        val valid=(area.isBlank() || (area.number()?:0.0) in .5..500.0)
         AlertDialog(onDismissRequest={open=false},title={Text(zone.name)},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Numeric(area,"Опалювана площа, м²") {area=it}
-                Numeric(lag,"Інертність, год (1–12)") {lag=it}
-                Text("Скільки часу минає до помітної зміни температури кімнати. Початкова оцінка — 4 год. Без площі розрахунок не робить поправки на розмір кімнати.")
+                if(enabledLearning) ReactionHistory(log,climate.lag)
+                else Text("Самокалібрування вимкнено в налаштуваннях підлоги.")
             }
         },confirmButton={Button({
-            climate=Climate(area.number(),requireNotNull(lag.number()))
-            heat.saveRoom(zone.id,climate)
+            heat.saveRoom(zone.id,climate.copy(area=area.number()))
+            revision++
             open=false
         },enabled=valid) { Text("Зберегти") }},dismissButton={TextButton({open=false}) {Text("Скасувати")}})
     }
@@ -167,4 +176,45 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
             Text(if(useAuto) "Увімкнути авто" else "Застосувати")
         }
     },dismissButton={ TextButton(dismiss) {Text("Назад")} })
+}
+
+@Composable private fun ReactionHistory(log:ThermalLog?,fallback:Double) {
+    val type=MaterialTheme.typography
+    val colors=MaterialTheme.colorScheme
+    val fit=log?.fit ?: ResponseFit()
+    val points=log?.points.orEmpty()
+    Text(fit.hours?.let { "Час реакції ≈ "+it.label()+" год" } ?: "Збираємо дані",style=type.titleMedium)
+    Text("Вимірів · ${points.size}   Циклів · ${fit.cycles}",style=type.bodyMedium)
+    val last=points.lastOrNull()
+    if(last!=null) {
+        val stamp=java.text.SimpleDateFormat("dd.MM HH:mm",Locale.getDefault()).format(java.util.Date(last.time))
+        Text("Останній вимір · $stamp",style=type.bodySmall)
+        val start=System.currentTimeMillis()-48*HALF_HOUR
+        val day=points.filter { it.time>=start }
+        if(day.size>=2) {
+            val low=day.minOf { minOf(it.actual,it.goal) }-2
+            val high=day.maxOf { maxOf(it.actual,it.goal) }+2
+            Text("24 год · ${degreesLabel(day.minOf { it.actual }/10.0)} – ${degreesLabel(day.maxOf { it.actual }/10.0)}",style=type.labelLarge)
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(80.dp)) {
+                fun x(p:HeatSample)=size.width*((p.time-start)/86400000f).coerceIn(0f,1f)
+                fun y(n:Int)=size.height*(high-n)/(high-low)
+                for((a,b) in day.zipWithNext()) {
+                    if(b.time-a.time>MAX_GAP) continue
+                    drawLine(colors.outline,androidx.compose.ui.geometry.Offset(x(a),y(a.goal)),
+                        androidx.compose.ui.geometry.Offset(x(b),y(a.goal)),1.dp.toPx(),
+                        pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(7f,5f)))
+                    drawLine(colors.primary,androidx.compose.ui.geometry.Offset(x(a),y(a.actual)),
+                        androidx.compose.ui.geometry.Offset(x(b),y(b.actual)),2.dp.toPx())
+                }
+                for(p in day) drawCircle(colors.primary,1.6.dp.toPx(),androidx.compose.ui.geometry.Offset(x(p),y(p.actual)))
+            }
+            Text("Суцільна — у кімнаті, пунктир — задана",style=type.bodySmall)
+        }
+    }
+    Text(when {
+        fit.hours==null -> "Потрібні щонайменше 4 схожі цикли за добу або довше. Поки базова оцінка — ${fallback.label()} год."
+        fit.inferred -> "Початок нагріву оцінено непрямо за температурою та ціллю."
+        else -> "Оцінка за станом нагріву термостата."
+    },style=type.bodySmall)
+    Text("Рахуємо час до стійкого підвищення на 0,2 °C. Довгі перерви між вимірами пропускаємо.",style=type.bodySmall)
 }

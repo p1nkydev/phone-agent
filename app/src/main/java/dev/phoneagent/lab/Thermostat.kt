@@ -9,7 +9,7 @@ internal data class TempRange(val factor:Int,val min:Int,val max:Int,val step:In
 }
 
 internal data class HeatingZone(val id:String,val name:String,val online:Boolean,val current:Double?,
-    val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String,val humidity:Double?=null) {
+    val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String,val humidity:Double?=null,val heating:Boolean?=null) {
     fun allows(raw:Int) = online && reason.isEmpty() && range!=null && range.valid(raw)
     fun adjust(from:Int,direction:Int):Int? {
         val step=range?.step ?: return null
@@ -68,6 +68,16 @@ internal fun relativeHumidity(values:Map<String,Any?>,spec:JSONObject):Double? =
 internal fun humidityLabel(value:Double?)=if(value==null) "—" else
     String.format(Locale.US,"%.1f",value).removeSuffix(".0").replace('.',',')+"%"
 
+internal fun relayState(values:Map<String,Any?>):Boolean? {
+    for (key in listOf("work_state","work_status","heating_state")) {
+        when(values[key]?.toString()?.trim()?.lowercase()) {
+            "heating","warming","heat_on" -> return true
+            "idle","standby","waiting","wait","heat_off" -> return false
+        }
+    }
+    return null
+}
+
 internal fun parseZone(id:String,name:String,category:String,online:Boolean,
     values:Map<String,Any?>,spec:JSONObject):HeatingZone {
     val currentSpec=spec.field("status","temp_current")
@@ -101,5 +111,5 @@ internal fun parseZone(id:String,name:String,category:String,online:Boolean,
     }
     val viewRange=if(reason.isEmpty()) range else targetSpec?.range() ?: range
     return HeatingZone(id,name,online,current,target?.takeIf { viewRange?.valid(it)==true },viewRange,reason,info,
-        if(online) relativeHumidity(values,spec) else null)
+        if(online) relativeHumidity(values,spec) else null,relayState(values))
 }
