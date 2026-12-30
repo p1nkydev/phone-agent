@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LightTest {
+    @Test fun migrateSamplesWithoutInventingMode() {
+        val bytes=java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use {
+            it.writeInt(1); it.writeInt(1); it.writeUTF("room"); it.writeInt(1)
+            it.writeLong(100L); it.writeShort(245); it.writeShort(250); it.writeShort(450); it.writeByte(1)
+        }
+        val old=readLogs(java.io.DataInputStream(bytes.toByteArray().inputStream()),100L)
+        val first=old.getValue("room").points.single()
+        assertEquals(0,first.comfort)
+        val next=first.copy(time=HALF_HOUR,forecast=true,comfort=245)
+        val logs=mapOf("room" to ThermalLog(listOf(first,next)))
+        bytes.reset()
+        writeLogs(java.io.DataOutputStream(bytes),logs)
+        assertEquals(logs,readLogs(java.io.DataInputStream(bytes.toByteArray().inputStream()),HALF_HOUR))
+    }
     @Test fun intervalsAndLegacySettings() {
         for(i in 0..15) assertEquals(i,rinseArea(i))
         assertEquals(6,rinseArea(20))

@@ -200,7 +200,7 @@ import androidx.compose.ui.text.font.FontWeight
         if(enabled) TextButton({disable=false;confirm=true}) { Text("Очистити історію") }
     }
     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(if(disable) "Вимкнути й очистити?" else "Очистити історію?")},
-        text={Text("Оцінки часу реакції буде скинуто для всіх кімнат. Температури та сценарії збережуться.")},
+        text={Text("Статистику та оцінки часу реакції буде скинуто для всіх кімнат. Температури та сценарії збережуться.")},
         confirmButton={TextButton({val on=!disable;confirm=false;scope.launch(Dispatchers.IO) { history.reset(on) }}) {Text("Очистити")}},
         dismissButton={TextButton({confirm=false}) {Text("Назад")}})
 }

@@ -114,7 +114,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     }
                 }
             }
-            if(auto!=null) Text("Задай ціль на картці. Прогноз коригує нагрів до 0,5 °C в обидва боки для доступних кімнат.",style=type.bodySmall)
+            Text(if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "За прогнозом · підключити всі доступні кімнати з поточними цілями.",style=type.bodySmall)
             ComfortStats(heat,state)
             if(notice.isNotBlank()) Text(notice,style=type.bodySmall)
             HorizontalDivider()

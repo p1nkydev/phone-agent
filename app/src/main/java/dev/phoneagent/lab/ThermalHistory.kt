@@ -81,7 +81,7 @@ internal data class ThermalLog(val points:List<HeatSample>) {
     val fit=fitResponse(points)
 }
 
-// One bounded file. 18 bytes per sample plus room ids and a small header.
+// One bounded file. 14 bytes per sample plus room ids and a small header.
 internal fun writeLogs(out:DataOutput,logs:Map<String,ThermalLog>) {
     require(logs.size<=MAX_ROOMS)
     out.writeInt(2)
@@ -90,8 +90,13 @@ internal fun writeLogs(out:DataOutput,logs:Map<String,ThermalLog>) {
         require(id.length<=128 && log.points.size<=MAX_SAMPLES)
         out.writeUTF(id)
         out.writeInt(log.points.size)
+        // The entire 14-day window fits in a signed millisecond offset.
+        val epoch=log.points.firstOrNull()?.time ?: 0L
+        out.writeLong(epoch)
         for(p in log.points) {
-            out.writeLong(p.time)
+            val offset=p.time-epoch
+            require(offset in 0L..MAX_SAMPLES*HALF_HOUR)
+            out.writeInt(offset.toInt())
             out.writeShort(p.actual)
             out.writeShort(p.goal)
             out.writeShort(p.water)
@@ -107,8 +112,10 @@ internal fun readLogs(input:DataInput,now:Long):Map<String,ThermalLog> {
     return buildMap {
         repeat(input.readInt().also { require(it in 0..MAX_ROOMS) }) {
             val id=input.readUTF().also { require(it.length<=128) }
-            val raw=List(input.readInt().also { require(it in 0..MAX_SAMPLES) }) {
-                val time=input.readLong()
+            val count=input.readInt().also { require(it in 0..MAX_SAMPLES) }
+            val epoch=if(version==2) input.readLong() else 0L
+            val raw=List(count) {
+                val time=if(version==2) epoch+input.readInt() else input.readLong()
                 val actual=input.readShort().toInt()
                 val goal=input.readShort().toInt()
                 val water=input.readShort().toInt()
