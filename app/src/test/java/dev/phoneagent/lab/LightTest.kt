@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LightTest {
+    @Test fun intervalsAndLegacySettings() {
+        for(i in 0..15) assertEquals(i,rinseArea(i))
+        assertEquals(6,rinseArea(20))
+        assertEquals(6,rinseArea(60))
+    }
+    @Test fun comfortUsesUserGoalAndSkipsGapsAndTransitions() {
+        val p=HeatSample(0L,252,255,450,true,250,true)
+        val samples=listOf(p,p.copy(time=HALF_HOUR,actual=249),
+            p.copy(time=2*HALF_HOUR,forecast=false),p.copy(time=3*HALF_HOUR,forecast=false),
+            p.copy(time=4*HALF_HOUR),p.copy(time=8*HALF_HOUR),p.copy(time=9*HALF_HOUR,comfort=245))
+        val s=ComfortSummary(samples,true)
+        assertEquals(HALF_HOUR,s.total)
+        assertEquals(2,s.peak)
+        assertEquals(HALF_HOUR,s.warm)
+        assertEquals(HALF_HOUR,s.corrected)
+        assertEquals(HALF_HOUR,s.comfortable)
+        assertEquals(HALF_HOUR,ComfortSummary(samples,false).total)
+        assertEquals(0L,ComfortSummary(samples.map { it.copy(comfort=0) },false).total)
+    }
+    @Test fun goalOnlyAppliesToConfirmedThermostat() {
+        val z=zone()
+        val goal=ComfortGoal(z.name,z.range.toString(),245,250)
+        assertTrue(goal.matches(z))
+        assertFalse(goal.matches(z.copy(target=240)))
+        assertFalse(goal.matches(zone(false)))
+    }
     private val lamp=Lamp("1","Вітальня",true,true,1000,0,"white",true)
     @Test fun offlineAndAmbiguousRoomsAreNotCommanded() {
         assertThrows(IllegalArgumentException::class.java) { lightCommands(lamp.copy(online=false),"on",0) }

@@ -60,7 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 @Composable private fun FloorCard(heat:HeatStore,zone:HeatingZone,saving:Boolean,canSave:Boolean,apply:(Int)->Unit) {
     val type=MaterialTheme.typography
     val colors=MaterialTheme.colorScheme
-    val target=zone.target
+    val goals by heat.goals.collectAsStateWithLifecycle()
+    val active by heat.active.collectAsStateWithLifecycle()
+    val goal=goals[zone.id]?.takeIf { it.matches(zone) }
+    val target=goal?.base ?: zone.target
     val range=zone.range
     var draft by remember(zone.id,target,range,zone.reason) { mutableStateOf<Int?>(null) }
     val next=draft ?: target
@@ -93,7 +96,7 @@ import androidx.compose.ui.text.font.FontWeight
     }
     @Composable fun Target() {
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
-            Text(if(saving) "Зберігаю…" else if(changed) "Нова ціль" else "Задано",style=type.labelMedium,color=accent)
+            Text(if(saving) "Зберігаю…" else if(changed) "Нова ціль" else "Ціль",style=type.labelMedium,color=accent)
             Surface(shape=RoundedCornerShape(24.dp),color=roomSurface(zone.name,zone.online),contentColor=accent) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     @Composable fun Step(direction:Int) {
@@ -115,10 +118,9 @@ import androidx.compose.ui.text.font.FontWeight
         }
     }
     Surface(shape=RoundedCornerShape(20.dp),color=colors.surface,modifier=Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(start=16.dp,end=16.dp,top=4.dp,bottom=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { RoomName(zone.name,zone.online) }
-                RoomClimate(heat,zone,canSave)
+                Box(Modifier.weight(1f)) { RoomClimate(heat,zone,canSave) }
                 if(saving) {
                     Spacer(Modifier.width(12.dp))
                     CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
@@ -135,9 +137,12 @@ import androidx.compose.ui.text.font.FontWeight
                     }
                 }
             }
+            if(goal!=null && goal.last!=goal.base && range!=null)
+                Text("За прогнозом · на термостаті "+degreesLabel(range.degrees(goal.last)),style=type.bodySmall,color=accent)
+            else if(active!=null && goal==null && zone.reason.isBlank())
+                Text("Поки вручну · зміни ціль, щоб підключити прогноз",style=type.bodySmall)
             if(zone.reason.isNotBlank()) Text(zone.reason,style=type.bodySmall,color=colors.onSurfaceVariant)
             if(changed && !saving && next!=null) {
-                if(heat.active.value!=null) Text("Ручна зміна вимкне авто для всього дому",style=type.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically) {
                     TextButton({draft=null}) { Text("Скасувати") }
                     Button({apply(next)},enabled=canSave && zone.allows(next)) { Text("Застосувати") }

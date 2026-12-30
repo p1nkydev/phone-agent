@@ -9,8 +9,9 @@ internal const val MAX_ROOMS=12
 internal const val MAX_GAP=HALF_HOUR*3
 
 // Tenths of a degree. A missing relay report stays unknown.
-internal data class HeatSample(val time:Long,val actual:Int,val goal:Int,val water:Int,val relay:Boolean?) {
-    fun valid()=actual in 50..400 && goal in 50..400 && water in 50..900
+internal data class HeatSample(val time:Long,val actual:Int,val goal:Int,val water:Int,val relay:Boolean?,
+    val comfort:Int=0,val forecast:Boolean=false) {
+    fun valid()=(comfort==0 || comfort in 50..400) && actual in 50..400 && goal in 50..400 && water in 50..900
     fun demand()=relay ?: (goal-actual>=3)
 }
 
@@ -80,10 +81,10 @@ internal data class ThermalLog(val points:List<HeatSample>) {
     val fit=fitResponse(points)
 }
 
-// One bounded file. 15 bytes per sample plus room ids and a small header.
+// One bounded file. 18 bytes per sample plus room ids and a small header.
 internal fun writeLogs(out:DataOutput,logs:Map<String,ThermalLog>) {
     require(logs.size<=MAX_ROOMS)
-    out.writeInt(1)
+    out.writeInt(2)
     out.writeInt(logs.size)
     for((id,log) in logs) {
         require(id.length<=128 && log.points.size<=MAX_SAMPLES)
@@ -94,19 +95,27 @@ internal fun writeLogs(out:DataOutput,logs:Map<String,ThermalLog>) {
             out.writeShort(p.actual)
             out.writeShort(p.goal)
             out.writeShort(p.water)
+            out.writeShort(p.comfort)
+            out.writeBoolean(p.forecast)
             out.writeByte(when(p.relay) { true->1; false->0; null->2 })
         }
     }
 }
 
 internal fun readLogs(input:DataInput,now:Long):Map<String,ThermalLog> {
-    require(input.readInt()==1)
+    val version=input.readInt().also { require(it in 1..2) }
     return buildMap {
         repeat(input.readInt().also { require(it in 0..MAX_ROOMS) }) {
             val id=input.readUTF().also { require(it.length<=128) }
             val raw=List(input.readInt().also { require(it in 0..MAX_SAMPLES) }) {
-                HeatSample(input.readLong(),input.readShort().toInt(),input.readShort().toInt(),input.readShort().toInt(),
-                    when(input.readByte().toInt()) { 0->false; 1->true; else->null }).also { require(it.valid()) }
+                val time=input.readLong()
+                val actual=input.readShort().toInt()
+                val goal=input.readShort().toInt()
+                val water=input.readShort().toInt()
+                val comfort=if(version==2) input.readShort().toInt() else 0
+                val forecast=version==2 && input.readBoolean()
+                val relay=when(input.readByte().toInt()) { 0->false; 1->true; else->null }
+                HeatSample(time,actual,goal,water,relay,comfort,forecast).also { require(it.valid()) }
             }
             val points=window(raw,now)
             if(points.isNotEmpty()) put(id,ThermalLog(points))

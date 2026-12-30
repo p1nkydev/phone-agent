@@ -20,7 +20,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.util.Locale
 import kotlinx.coroutines.*
 
-private val suction=listOf(0 to "Як у роботі",101 to "Тихо",102 to "Баланс",103 to "Турбо",104 to "Максимум")
+private val suction=listOf(101 to "Тихо",102 to "Баланс",103 to "Турбо",104 to "Максимум")
 private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Багато")
 
 @OptIn(ExperimentalLayoutApi::class,ExperimentalMaterial3Api::class)
@@ -37,10 +37,10 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
     val warning by cloth.warning.collectAsStateWithLifecycle()
     val snap=ui.snapshot
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var fan by rememberSaveable { mutableIntStateOf(0) }
-    var passes by rememberSaveable { mutableIntStateOf(1) }
-    var wet by rememberSaveable { mutableStateOf(false) }
-    var flow by rememberSaveable { mutableIntStateOf(202) }
+    var fan by rememberSaveable { mutableIntStateOf(rock.lastFan) }
+    var passes by rememberSaveable { mutableIntStateOf(rock.lastPasses) }
+    var wet by rememberSaveable { mutableStateOf(rock.lastWet) }
+    var flow by rememberSaveable { mutableIntStateOf(rock.lastFlow) }
     var options by remember { mutableStateOf(false) }
     val rooms=snap?.rooms.orEmpty()
     val names=rooms.map { it.name }
@@ -136,26 +136,30 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                         }
                     }
                 }
-                if(wet) {
-                    Text(if(interval>0) "Автопауза й нагадування · кожні $interval м²" else "Автопауза вимкнена",style=type.labelLarge)
-                    if(warning.isNotBlank() && interval>0) {
-                        Text(warning,color=colors.error)
-                        TextButton({cloth.settings()}) {Text("Налаштувати сповіщення")}
-                    }
-                    if(!mop.ready) {
-                        Text(requireNotNull(mop.issue)+" й онови стан.",style=type.bodyMedium,color=colors.error)
-                        OutlinedButton({action("status")},enabled=!ui.busy) {Text("Перевірити ще раз")}
-                    } else {
-                        Text("Подача води",style=type.titleSmall)
-                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            levels.forEach { (value,label) ->
-                                FilterChip(flow==value,{flow=value},{Text(label)},enabled=!ui.busy)
+                androidx.compose.animation.AnimatedContent(targetState=wet,label="Параметри миття") { washing ->
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        if(washing) {
+                            Text(if(interval>0) "Автопауза й нагадування · кожні $interval м²" else "Автопауза вимкнена",style=type.labelLarge)
+                            if(warning.isNotBlank() && interval>0) {
+                                Text(warning,color=colors.error)
+                                TextButton({cloth.settings()}) {Text("Налаштувати сповіщення")}
                             }
+                            if(!mop.ready) {
+                                Text(requireNotNull(mop.issue)+" й онови стан.",style=type.bodyMedium,color=colors.error)
+                                OutlinedButton({action("status")},enabled=!ui.busy) {Text("Перевірити ще раз")}
+                            } else {
+                                Text("Подача води",style=type.titleSmall)
+                                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    levels.forEach { (value,label) ->
+                                        FilterChip(flow==value,{flow=value},{Text(label)},enabled=!ui.busy)
+                                    }
+                                }
+                                Text("Пилососитиме й митиме. Перевір воду та серветку перед стартом.",style=type.bodySmall)
+                            }
+                        } else if(mop.bracket!=false) {
+                            Text("Подачу води буде вимкнено. Для повністю сухого прибирання зніми тримач із серветкою.",style=type.bodySmall)
                         }
-                        Text("Пилососитиме й митиме. Перевір воду та серветку перед стартом.",style=type.bodySmall)
                     }
-                } else if(mop.bracket!=false) {
-                    Text("Подачу води буде вимкнено. Для повністю сухого прибирання зніми тримач із серветкою.",style=type.bodySmall)
                 }
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text("Кімнати",Modifier.weight(1f),style=type.titleMedium,fontWeight=FontWeight.SemiBold)

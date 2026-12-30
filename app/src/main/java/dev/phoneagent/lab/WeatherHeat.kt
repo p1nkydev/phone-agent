@@ -13,12 +13,22 @@ import javax.net.ssl.HttpsURLConnection
 private const val WEATHER="https://api.open-meteo.com/v1/forecast?latitude=48.9226&longitude=24.7111&current=temperature_2m&hourly=temperature_2m&forecast_hours=14&timeformat=unixtime"
 private const val JOB="forecast-floor"
 
+internal data class ComfortGoal(val name:String,val spec:String,val last:Int,val base:Int) {
+    fun matches(z:HeatingZone)=name==z.name && spec==z.range.toString() && last==z.target && z.allows(base)
+}
+
+private fun JSONObject.goals()=keys().asSequence().associateWith { id ->
+    val item=getJSONObject(id)
+    ComfortGoal(item.getString("name"),item.getString("spec"),item.getInt("last"),item.getInt("base"))
+}
+
 internal class HeatStore(private val context:Context) {
     private val prefs=context.getSharedPreferences("heat_profiles",Context.MODE_PRIVATE)
     val history=HistoryStore(context)
     val weather=MutableStateFlow<Outlook?>(null)
     val loading=MutableStateFlow(false)
     val active=MutableStateFlow(prefs.getString("active",null))
+    val goals=MutableStateFlow(JSONObject(prefs.getString("owned","{}")!!).goals())
     val notice=MutableStateFlow(prefs.getString("notice","").orEmpty())
     val supply=MutableStateFlow(prefs.getFloat("supply",45f).toDouble())
     fun setSupply(n:Double) {
@@ -27,7 +37,10 @@ internal class HeatStore(private val context:Context) {
         supply.value=n
     }
     fun climate(id:String)=Climate(prefs.getFloat("$id.area",0f).toDouble().takeIf { it>0 },
-        prefs.getFloat("$id.lag",4f).toDouble(),history.logs.value[id]?.fit)
+        prefs.getFloat("$id.lag",4f).toDouble(),history.logs.value[id]?.fit,
+        history.logs.value[id]?.points?.lastOrNull {
+            System.currentTimeMillis()-it.time in HALF_HOUR..MAX_GAP
+        }?.actual?.div(10.0))
     fun saveRoom(id:String,room:Climate) {
         require(room.lag in 1.0..12.0 && (room.area==null || room.area in .5..500.0))
         prefs.edit().putFloat("$id.area",room.area?.toFloat()?:0f).putFloat("$id.lag",room.lag.toFloat()).apply()
@@ -75,6 +88,7 @@ internal class HeatStore(private val context:Context) {
     }
     fun stop(msg:String="") {
         prefs.edit().remove("active").remove("owned").apply()
+        goals.value=emptyMap()
         active.value=null
         WorkManager.getInstance(context).cancelUniqueWork(JOB)
         report(msg)
@@ -92,6 +106,7 @@ internal class HeatStore(private val context:Context) {
                 .put("base",base).put("spec",z.range.toString()))
         }
         prefs.edit().putString("owned",owned.toString()).putString("active",scene.name).apply()
+        goals.value=owned.goals()
         active.value=scene.name
         val job=PeriodicWorkRequestBuilder<HeatingWorker>(1,TimeUnit.HOURS)
             .setInitialDelay(1,TimeUnit.HOURS)
@@ -116,12 +131,17 @@ internal class HeatStore(private val context:Context) {
             if(plan.raw!=z.target) result.add(HeatChange(z,base,plan))
         }
         prefs.edit().putString("owned",owned.toString()).apply()
+        goals.value=owned.goals()
         if(owned.length()==0) stop("Авто вимкнено після ручних змін")
         return result
     }
     fun confirmed(changes:List<HeatChange>) {
         val owned=JSONObject(prefs.getString("owned","{}")!!)
-        changes.forEach { owned.optJSONObject(it.zone.id)?.put("last",it.plan.raw) }
+        for ((z,base,p) in changes) {
+            owned.put(z.id,JSONObject().put("name",z.name).put("last",p.raw)
+                .put("base",base).put("spec",z.range.toString()))
+        }
+        goals.value=owned.goals()
         prefs.edit().putString("owned",owned.toString()).apply()
     }
 }

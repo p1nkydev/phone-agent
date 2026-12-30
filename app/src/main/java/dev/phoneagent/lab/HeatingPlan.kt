@@ -7,7 +7,7 @@ internal enum class Scene(val title:String,val setback:Double) {
     SMART("За прогнозом",0.0), HOME("Вдома",0.0), NIGHT("Ніч",1.0), AWAY("Поза домом",2.0)
 }
 
-internal data class Climate(val area:Double?=null,val lag:Double=4.0,val learned:ResponseFit?=null)
+internal data class Climate(val area:Double?=null,val lag:Double=4.0,val learned:ResponseFit?=null,val previous:Double?=null)
 internal data class Outlook(val at:Long,val now:Double,val next:List<Double>) {
     fun fresh(time:Long) = time-at in 0L..5400000L && next.size>=12
 }
@@ -62,13 +62,16 @@ internal fun suggest(zone:HeatingZone,scene:Scene,base:Int,room:Climate,supply:D
     val outside=weather.next[hours-1]
     val trend=(outside+weather.next.take(hours).average())/2-weather.now
     val current=requireNotNull(zone.current)
+    // Avoid adding heat near target while the room is already warming (and vice versa).
+    val drift=current-(room.previous ?: current)
+    val projected=current+(drift*hours.coerceAtMost(2)).coerceIn(-.4,.4)
     val step=r.degrees(r.step)
     // Always reference the saved scenario, never compound a previous correction.
     val cap=floor(.5/step).toInt()
     val direction=when {
         cap==0 || supply<=goal -> 0
-        trend>=2.5 && current>=goal-.2 -> -1
-        trend<=-3.0 && scene==Scene.SMART && current<=goal && outside<goal-5 -> 1
+        trend>=2.5 && current>=goal-.2 && projected>=goal-.2 -> -1
+        trend<=-3.0 && current<=goal && projected<=goal && outside<goal-5 -> 1
         else -> 0
     }
     val candidate=base+direction*cap*r.step
