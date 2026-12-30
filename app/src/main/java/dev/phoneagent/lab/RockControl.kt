@@ -90,6 +90,11 @@ internal fun prepareCleaning(fan:Int,water:Int,status:()->JSONObject,send:(Strin
 }
 
 internal class RockControl(context: Context) {
+    private val prefs=context.getSharedPreferences("last_clean",Context.MODE_PRIVATE)
+    val lastFan get()=prefs.getInt("fan",104)
+    val lastFlow get()=prefs.getInt("flow",203)
+    val lastWet get()=prefs.getBoolean("wet",false)
+    val lastPasses get()=prefs.getInt("passes",1)
     val cloth=ClothMonitor(context)
     private val vault = RockVault(context)
     private var login: RockLogin? = null
@@ -116,7 +121,14 @@ internal class RockControl(context: Context) {
     fun run(action: String="status",names: List<String> = emptyList(),passes: Int=1,fan: Int=0,
             expected: List<Zone>?=null,water:Int=200) = task {
         if(!vault.paired) throw RockIssue("Підключи Roborock на телефоні.")
-        readOrAct(action,names,passes,fan,expected,water).also { if(action in listOf("stop","dock")) cloth.end() }
+        readOrAct(action,names,passes,fan,expected,water).also { result ->
+            if(action in listOf("stop","dock")) cloth.end()
+            if(action=="clean" && expected!=null && !result.problem && result.snapshot?.error==0 && fan in 101..104) {
+                val edit=prefs.edit().putInt("fan",fan).putInt("passes",passes).putBoolean("wet",water!=200)
+                if(water in 201..203) edit.putInt("flow",water)
+                edit.apply()
+            }
+        }
     }
     @Synchronized fun inspectCloth(resume:Boolean=false):Snapshot? {
         val session=cloth.state.value ?: return null

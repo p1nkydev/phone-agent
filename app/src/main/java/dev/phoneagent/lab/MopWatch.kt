@@ -58,16 +58,18 @@ internal data class ClothSession(val interval:Int,val water:Int,val start:Long,v
 
 internal data class WetStart(val names:List<String>,val passes:Int,val fan:Int,val rooms:List<Zone>,val water:Int)
 
+internal fun rinseArea(saved:Int)=saved.takeIf { it in 0..15 } ?: 6
+
 internal class ClothMonitor(private val context:Context) {
     private val prefs=context.getSharedPreferences("mop_breaks",Context.MODE_PRIVATE)
-    val interval=MutableStateFlow(prefs.getInt("area",20))
+    val interval=MutableStateFlow(rinseArea(prefs.getInt("area",6)))
     val state=MutableStateFlow<ClothSession?>(null)
     val starting=MutableStateFlow(false)
     val warning=MutableStateFlow("")
     private val manager=context.getSystemService(NotificationManager::class.java)
     private var pending:WetStart?=null
     fun configure(value:Int) {
-        require(value==0 || value in 5..60)
+        require(value==0 || value in 1..15)
         interval.value=value
         prefs.edit().putInt("area",value).apply()
     }
@@ -193,7 +195,7 @@ internal class MopWatch:Service() {
                         else -> "До промивання ≈ ${kotlin.math.ceil(current.interval+current.baseline-current.last).toInt()} м²"
                     }
                     getSystemService(NotificationManager::class.java).notify(93,monitor.note("Roborock · миття",label,false))
-                    delay(20000)
+                    delay(if(!current.paused && current.interval+current.baseline-current.last<=0.6) 6000L else 20000L)
                 }
             } catch(e:CancellationException) {
                 throw e
@@ -225,11 +227,11 @@ internal class MopWatch:Service() {
     Panel {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Пауза для серветки",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-            Switch(interval>0,{cloth.configure(if(it) 20 else 0)},enabled=editable)
+            Switch(interval>0,{cloth.configure(if(it) 6 else 0)},enabled=editable)
         }
         if(interval>0) {
             Text("Кожні ${draft.roundToInt()} м²",style=MaterialTheme.typography.titleLarge)
-            Slider(draft,{draft=it},enabled=editable,valueRange=5f..60f,steps=10,
+            Slider(draft,{draft=it},enabled=editable,valueRange=1f..15f,steps=13,
                 onValueChangeFinished={cloth.configure(draft.roundToInt())})
             Text("Тільки для миття, запущеного тут. Робот чекатиме на тебе. Якщо пауза триває, нагадаємо ще раз через 2 хв.",style=MaterialTheme.typography.bodySmall)
             OutlinedButton({

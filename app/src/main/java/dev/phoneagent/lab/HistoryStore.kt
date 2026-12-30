@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AtomicFile
 import androidx.work.*
 import java.io.*
+import kotlin.math.roundToInt
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +47,7 @@ internal class HistoryStore(private val context:Context) {
         prefs.edit().remove("learn").apply()
         enabled.value=true
     }
-    @Synchronized fun record(zones:List<HeatingZone>,supply:Double) {
+    @Synchronized fun record(zones:List<HeatingZone>,supply:Double,goals:Map<String,ComfortGoal> = emptyMap()) {
         if(!enabled.value) return
         val now=System.currentTimeMillis()
         if(!loaded) {
@@ -54,7 +55,13 @@ internal class HistoryStore(private val context:Context) {
                 .getOrDefault(emptyMap())
             loaded=true
         }
-        val samples=zones.filter { it.id.length<=128 }.associate { it.id to it.sample(now,supply) }
+        val samples=zones.filter { it.id.length<=128 }.associate { z ->
+            val goal=goals[z.id]?.takeIf { it.matches(z) }
+            z.id to z.sample(now,supply)?.let { sample ->
+                sample.copy(comfort=goal?.let { (requireNotNull(z.range).degrees(it.base)*10).roundToInt() } ?: sample.goal,
+                    forecast=goal!=null)
+            }
+        }
         val next=linkedMapOf<String,ThermalLog>()
         for(id in samples.keys+logs.value.keys) {
             val points=window(logs.value[id]?.points.orEmpty(),now,samples[id])

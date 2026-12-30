@@ -2,6 +2,7 @@ package dev.phoneagent.lab
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,8 +40,11 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
         else -> "Калібрування"
     }
     var open by remember { mutableStateOf(false) }
-    TextButton({open=true},enabled=enabled,contentPadding=PaddingValues(horizontal=6.dp)) {
-        Text(status,style=MaterialTheme.typography.labelMedium)
+    Row(Modifier.fillMaxWidth().clickable(enabled=enabled,onClickLabel="Параметри кімнати") { open=true }
+        .heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f)) { RoomName(zone.name,zone.online) }
+        Text(status,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+        Icon(Icons.Default.Edit,null,Modifier.size(16.dp),tint=MaterialTheme.colorScheme.primary)
     }
     if(open) {
         var area by remember { mutableStateOf(climate.area?.label().orEmpty()) }
@@ -99,9 +103,9 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                 listOf("Вручну","За прогнозом").forEachIndexed { index,label ->
                     val chosen=(auto!=null)==(index==1)
                     Surface(onClick={
-                        if(index==1) scene=Scene.SMART
-                        else if(auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
-                    },enabled=if(index==0) idle else ready,shape=RoundedCornerShape(13.dp),
+                        if(index==1 && !chosen) scope.launch(Dispatchers.IO) { control.enableForecast() }
+                        else if(index==0 && auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
+                    },enabled=if(index==0) idle && !state.busy else ready,shape=RoundedCornerShape(13.dp),
                         color=if(chosen) colors.primary else colors.surfaceVariant,
                         modifier=Modifier.weight(1f).semantics { selected=chosen }) {
                         Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
@@ -110,9 +114,8 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     }
                 }
             }
-            if(auto!=null) TextButton({scene=Scene.SMART},enabled=ready,contentPadding=PaddingValues(0.dp)) {
-                Text("Змінити базові температури · ±0,5 °C")
-            }
+            Text(if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "За прогнозом · підключити всі доступні кімнати з поточними цілями.",style=type.bodySmall)
+            ComfortStats(heat,state)
             if(notice.isNotBlank()) Text(notice,style=type.bodySmall)
             HorizontalDivider()
             Text("Разові сценарії",style=type.titleSmall)
@@ -146,21 +149,15 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
     time:Long,dismiss:()->Unit,apply:(List<HeatChange>,Boolean)->Unit) {
     val type=MaterialTheme.typography
     val eligible=state.zones.filter { it.target!=null && it.allows(it.target) }
-    val targets=remember(scene,state.at) { mutableStateMapOf<String,Int>() }
     val excluded=remember(scene,state.at) { mutableStateMapOf<String,Boolean>() }
-    val automatic=scene==Scene.SMART
     val options=eligible.map { z ->
-        val base=targets[z.id]?:heat.base(z,scene)
+        val base=heat.base(z,scene)
         HeatChange(z,base,suggest(z,scene,base,heat.climate(z.id),supply,weather,time))
     }
     val chosen=options.filter { (excluded[it.zone.id]?:(!heat.included(it.zone,scene)))==false }
-    val useAuto=automatic
     AlertDialog(onDismissRequest=dismiss,title={Text(scene.title)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            if(automatic) {
-                Text("База → ціль зараз. Приблизно щогодини враховуємо прогноз, подачу й інертність. Поправка до ±0,5 °C від бази.",style=type.bodySmall)
-                if(weather==null) Text("Потрібен свіжий прогноз. Потягни екран кімнат вниз.",color=MaterialTheme.colorScheme.error)
-            } else Text("Застосувати один раз без погодних поправок. Вибрані температури збережуться для цього сценарію.",style=type.bodySmall)
+            Text("Разова зміна температури. Далі регулюй цілі на картках.",style=type.bodySmall)
             if(heat.active.value!=null) Text("Застосування замінить попередню автоматику.",style=type.bodySmall)
             options.forEach { (z,base,p) ->
                 val r=requireNotNull(z.range)
@@ -170,26 +167,13 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     Checkbox(selected,{excluded[z.id]=!it})
                     Text(z.name,style=type.titleMedium)
                 }
-                if(selected) {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                        @Composable fun Adjust(direction:Int) {
-                            val raw=z.adjust(base,direction)
-                            IconButton({targets[z.id]=requireNotNull(raw)},enabled=raw!=null,modifier=Modifier.semantics {
-                                contentDescription=z.name+if(direction<0) " · знизити" else " · підвищити"
-                            }) { Text(if(direction<0) "−" else "+",style=type.titleLarge) }
-                        }
-                        Adjust(-1)
-                        Text(degreesLabel(r.degrees(base))+(if(automatic) " → "+degreesLabel(r.degrees(p.raw)) else ""),style=type.titleMedium)
-                        Adjust(1)
-                    }
-                    if(automatic) Text(p.note+(p.outside?.let { " · "+degreesLabel(it)+" через ${p.hours} год" }?:""),style=type.bodySmall)
-                }
+                if(selected) Text(degreesLabel(r.degrees(base)),style=type.titleMedium)
             }
             (state.zones-eligible.toSet()).forEach { Text(it.name+" · "+it.reason,style=type.bodySmall) }
         }
     },confirmButton={
-        Button({apply(chosen,useAuto)},enabled=(!automatic || weather!=null) && chosen.isNotEmpty() && !state.busy && !state.failed) {
-            Text(if(useAuto) "Увімкнути авто" else "Застосувати")
+        Button({apply(chosen,false)},enabled=chosen.isNotEmpty() && !state.busy && !state.failed) {
+            Text("Застосувати")
         }
     },dismissButton={ TextButton(dismiss) {Text("Назад")} })
 }
