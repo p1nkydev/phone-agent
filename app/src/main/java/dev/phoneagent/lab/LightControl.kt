@@ -156,6 +156,7 @@ internal class LightControl(context:Context) {
         if(!vault.paired || !usage.enabled.value) return
         val lamps=runCatching { routed { Sharing.list(Sharing.session(vault)) } }.getOrDefault(emptyList())
         usage.record(lamps)
+        if(lamps.isNotEmpty()) ui.value=ui.value.copy(lamps=lamps,at=System.currentTimeMillis())
     }
     @Synchronized private fun task(local:Boolean=false,block:()->Lighting):Lighting {
         ui.value=ui.value.copy(busy=true,problem=false,hint="")

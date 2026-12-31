@@ -80,7 +80,7 @@ import kotlinx.coroutines.*
             Text("Статистика світла",Modifier.weight(1f),style=type.titleMedium)
             Switch(collecting,{ on -> work { control.usage.setEnabled(on) } })
         }
-        Text("Перевірка стану приблизно кожні 30 хв через обрану мережу. Вимкнення зупинить збір. Добові підсумки зберігаються на телефоні до року.",style=type.bodySmall)
+        Text("Перевірка стану у фоні орієнтовно кожні 15 хв через обрану мережу. Вимкнення зупинить збір. Добові підсумки зберігаються на телефоні до року.",style=type.bodySmall)
         TextButton({ confirm="usage" }) { Text("Очистити статистику світла") }
     }
     var details by remember { mutableStateOf(false) }

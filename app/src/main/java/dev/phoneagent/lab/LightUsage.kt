@@ -17,15 +17,30 @@ internal data class LightDay(val known:Long=0,val lit:Long=0,val white:Long=0,va
     operator fun plus(b:LightDay)=LightDay(known+b.known,lit+b.lit,white+b.white,weighted+b.weighted)
 }
 
-internal data class LampTrace(val days:Map<Long,LightDay> = emptyMap(),val at:Long=0,val power:Boolean?=null,val level:Int?=null) {
+internal data class LampTrace(val days:Map<Long,LightDay> = emptyMap(),val at:Long=0,val power:Boolean?=null,val level:Int?=null,
+    val since:Long=0,val offline:Boolean=false) {
     fun add(now:Long,lamp:Lamp?):LampTrace {
         val valid=lamp?.takeIf { it.online && !it.conflict && !it.unknown }
         val next=valid?.on
+        val disconnected=lamp!=null && !lamp.online && !lamp.unknown && !lamp.conflict
         val brightness=valid?.level?.takeIf { valid.mode=="white" && it in 0..1000 }
+        return append(now,next,brightness,disconnected)
+    }
+
+    // A display-only projection, never feed it back into the stored trace.
+    fun live(now:Long):LampTrace {
+        if(power!=true || now-at !in 1L..120000L) return this
+        return append(now,true,level,false)
+    }
+
+    private fun append(now:Long,next:Boolean?,brightness:Int?,disconnected:Boolean):LampTrace {
         val today=homeDay(now).toEpochDay()
         val result=days.filterKeys { it in today-364..today }.toMutableMap()
-        // Only bridge consecutive trustworthy readings. Split changes at the midpoint.
-        if(at>0 && now-at in 1L..3600000L && power!=null && next!=null) {
+        val continuous=at>0 && now-at in 0L..3600000L
+        // A wall switch cuts power. Estimate only the lit half at either boundary.
+        // Missing readings and contradictory device reports never imply a wall switch.
+        val wall=now-at<=1800000L && ((offline && next==true) || (power==true && disconnected))
+        if(continuous && ((power!=null && next!=null) || wall)) {
             fun addPart(start:Long,end:Long,on:Boolean,b:Int?) {
                 var t=start
                 while(t<end) {
@@ -39,14 +54,19 @@ internal data class LampTrace(val days:Map<Long,LightDay> = emptyMap(),val at:Lo
                 }
             }
             val mid=at+(now-at)/2
-            addPart(at,mid,power,level)
-            addPart(mid,now,next,brightness)
+            if(power!=null) addPart(at,mid,power,level)
+            if(next!=null) addPart(mid,now,next,brightness)
         }
-        return LampTrace(result,now,next,brightness)
+        val start=when {
+            next!=true -> 0L
+            continuous && power==true -> since.takeIf { it in 1..at } ?: at
+            else -> now
+        }
+        return LampTrace(result,now,next,brightness,start,disconnected)
     }
     fun encode()=JSONArray().put(at).put(power).put(level).put(JSONArray().also { rows ->
         days.forEach { (k,d) -> rows.put(JSONArray(listOf(k,d.known,d.lit,d.white,d.weighted))) }
-    }).toString()
+    }).put(since).put(offline).toString()
     companion object {
         fun decode(raw:String):LampTrace {
             val a=JSONArray(raw)
@@ -57,7 +77,8 @@ internal data class LampTrace(val days:Map<Long,LightDay> = emptyMap(),val at:Lo
                     put(r.getLong(0),LightDay(r.getLong(1),r.getLong(2),r.getLong(3),r.getLong(4)))
                 }
             }
-            return LampTrace(days,a.getLong(0),if(a.isNull(1)) null else a.getBoolean(1),if(a.isNull(2)) null else a.getInt(2))
+            return LampTrace(days,a.getLong(0),if(a.isNull(1)) null else a.getBoolean(1),if(a.isNull(2)) null else a.getInt(2),
+                a.optLong(4,0L),a.optBoolean(5,false))
         }
     }
 }
@@ -70,10 +91,10 @@ internal class LightUsage(private val context:Context) {
     private var loaded=false
     fun schedule() {
         if(!enabled.value) return
-        val task=PeriodicWorkRequestBuilder<LampWorker>(30,TimeUnit.MINUTES)
+        val task=PeriodicWorkRequestBuilder<LampWorker>(15,TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInitialDelay(30,TimeUnit.MINUTES).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(lightJob,ExistingPeriodicWorkPolicy.KEEP,task)
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(lightJob,ExistingPeriodicWorkPolicy.UPDATE,task)
     }
     @Synchronized fun load() {
         if(loaded) return
