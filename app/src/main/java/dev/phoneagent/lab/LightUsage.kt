@@ -83,61 +83,10 @@ internal data class LampTrace(val days:Map<Long,LightDay> = emptyMap(),val at:Lo
     }
 }
 
-private const val lightJob="lamp-usage"
-internal class LightUsage(private val context:Context) {
-    private val prefs=context.getSharedPreferences("lamp_days",Context.MODE_PRIVATE)
-    val enabled=MutableStateFlow(prefs.getBoolean("enabled",true))
-    val traces=MutableStateFlow<Map<String,LampTrace>>(emptyMap())
-    private var loaded=false
-    fun schedule() {
-        if(!enabled.value) return
-        val task=PeriodicWorkRequestBuilder<LampWorker>(15,TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(lightJob,ExistingPeriodicWorkPolicy.UPDATE,task)
-    }
-    @Synchronized fun load() {
-        if(loaded) return
-        traces.value=prefs.all.mapNotNull { (k,v) ->
-            if(k.startsWith("id.") && v is String) runCatching { k.drop(3) to LampTrace.decode(v) }.getOrNull() else null
-        }.toMap()
-        loaded=true
-    }
-    @Synchronized fun record(lamps:List<Lamp>) {
-        if(!enabled.value) return
-        load()
-        val now=System.currentTimeMillis()
-        val current=lamps.associateBy { it.id }
-        val before=traces.value
-        val after=(current.keys+before.keys).take(24).associateWith { id ->
-            (before[id] ?: LampTrace()).add(now,current[id])
-        }
-        val edit=prefs.edit()
-        (before.keys-after.keys).forEach { edit.remove("id."+it) }
-        after.forEach { (id,t) -> edit.putString("id."+id,t.encode()) }
-        edit.apply()
-        traces.value=after
-    }
-    @Synchronized fun setEnabled(on:Boolean) {
-        if(!on) record(emptyList())
-        enabled.value=on
-        prefs.edit().putBoolean("enabled",on).apply()
-        if(on) schedule() else WorkManager.getInstance(context).cancelUniqueWork(lightJob)
-    }
-    @Synchronized fun erase() {
-        prefs.edit().clear().putBoolean("enabled",enabled.value).apply()
-        traces.value=emptyMap()
-        loaded=true
-    }
-    @Synchronized fun clear() {
-        WorkManager.getInstance(context).cancelUniqueWork(lightJob)
-        erase()
-    }
-}
-
+// Already scheduled on older installs. Do not sample or reschedule.
 class LampWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
-    override suspend fun doWork():Result=withContext(Dispatchers.IO) {
-        (applicationContext as android.app.Application).get<LightControl>().sampleLights()
-        Result.success()
+    override suspend fun doWork():Result {
+        WorkManager.getInstance(applicationContext).cancelUniqueWork("lamp-usage")
+        return Result.success()
     }
 }

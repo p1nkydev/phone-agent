@@ -149,24 +149,14 @@ internal class LightControl(context:Context) {
     private val vault=RockVault(context,"lights")
     private var user=""
     val ui=MutableStateFlow(Lighting(vault.paired))
-    val usage=LightUsage(context.applicationContext)
-    init { if(vault.paired) usage.schedule() }
-
-    @Synchronized fun sampleLights() {
-        if(!vault.paired || !usage.enabled.value) return
-        val lamps=runCatching { routed { Sharing.list(Sharing.session(vault)) } }.getOrDefault(emptyList())
-        usage.record(lamps)
-        if(lamps.isNotEmpty()) ui.value=ui.value.copy(lamps=lamps,at=System.currentTimeMillis())
-    }
+    init { androidx.work.WorkManager.getInstance(context).cancelUniqueWork("lamp-usage") }
     @Synchronized private fun task(local:Boolean=false,block:()->Lighting):Lighting {
         ui.value=ui.value.copy(busy=true,problem=false,hint="")
         val next=try { if(local) block() else routed(block) } catch(e:Exception) {
             ui.value.copy(paired=vault.paired,busy=false,problem=true,
                 hint=lightFailure(e))
         }
-        if(!local && next.paired && usage.enabled.value) {
-            runCatching { usage.record(if(next.problem) emptyList() else next.lamps) }
-        }
+
         ui.value=next
         return next
     }
@@ -222,6 +212,10 @@ internal class LightControl(context:Context) {
             heat.report("Онови прогноз перед запуском")
             return
         }
+        if(air.pauses.value.isNotEmpty()) {
+            heat.report("Спершу заверши провітрювання у налаштуваннях підлоги")
+            return
+        }
         val home=changes.associate { it.zone.id to (heat.goals.value[it.zone.id]?.base ?: nights.original(it.zone)) }
         heat.stop()
         dispatch(scene,changes,auto,false)
@@ -254,21 +248,26 @@ internal class LightControl(context:Context) {
         heat.stop(if(skipped>0) "Не всі цілі відновлено. Перевір недоступні або змінені кімнати." else "")
         if(restore.isNotEmpty()) dispatch(Scene.HOME,restore,false,true)
     }
-    val windowBusy=MutableStateFlow<String?>(null)
-    val windowError=MutableStateFlow<Pair<String,String>?>(null)
-    fun changeWindow(zone:HeatingZone) {
-        if(!windowBusy.compareAndSet(null,zone.id)) return
-        windowError.value=null
+    val air=AirMonitor(context.applicationContext)
+    private val airSpecs=mutableMapOf<String,org.json.JSONObject>()
+    @Synchronized fun airTick(restoreOnly:Boolean) {
+        val ids=air.pauses.value.keys+(if(restoreOnly) emptySet() else air.rooms.value)
+        if(!vault.paired || ids.isEmpty()) return
         try {
-            synchronized(this) {
-                if(!vault.paired) return
-                val value=routed { Sharing.window(Sharing.session(vault),zone) }
-                floors.value=floors.value.copy(zones=floors.value.zones.map {
-                    if(it.id==zone.id) it.copy(window=value) else it
-                })
+            routed {
+                val s=Sharing.session(vault)
+                val zones=Sharing.airZones(s,ids,airSpecs)
+                air.process(zones,restoreOnly,nights.away.value) { z,raw ->
+                    val result=Sharing.floors(s,z,raw)
+                    floors.value=result
+                    if(result.failed || result.zones.none { it.id==z.id && it.target==raw })
+                        throw LightError("Перевір ціль · "+z.name)
+                }
             }
-        } catch(e:Exception) { windowError.value=zone.id to lightFailure(e) }
-        finally { windowBusy.value=null }
+        } catch(e:Exception) {
+            airSpecs.clear()
+            air.message.value="Провітрювання · "+lightFailure(e)
+        }
     }
     @Synchronized fun nightTick() {
         val n=nights.config.value
@@ -285,7 +284,7 @@ internal class LightControl(context:Context) {
                 val s=Sharing.session(vault)
                 val snapshot=Sharing.floors(s,null,null)
                 floors.value=snapshot
-                nights.reconcile(heat,snapshot.zones) { zone,raw ->
+                nights.reconcile(heat,snapshot.zones,air.pauses.value.keys) { zone,raw ->
                     val after=Sharing.floors(s,zone,raw)
                     floors.value=after
                     check(!after.failed && after.zones.any { it.id==zone.id && it.target==raw })
@@ -300,7 +299,7 @@ internal class LightControl(context:Context) {
         try {
             val current=routed { Sharing.floors(Sharing.session(vault),null,null) }
             observe(current)
-            val changes=heat.automatic(scene,current.zones.filterNot { nights.held(it.id) },forecast)
+            val changes=heat.automatic(scene,current.zones.filterNot { nights.held(it.id) || it.id in air.pauses.value },forecast)
             if(changes.isEmpty()) floors.value=current
             else dispatch(scene,changes,true,true)
             if(heat.active.value!=null && !floors.value.failed) {
@@ -329,17 +328,16 @@ internal class LightControl(context:Context) {
     }
     fun finish()=task {
         vault.save(Sharing.signIn(user,requireNotNull(ui.value.qr)))
-        usage.schedule()
         user=""
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task(local=true) { usage.clear(); nights.clear(); heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
+    fun reset()=task(local=true) { air.clear(); airSpecs.clear(); nights.clear(); heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)
         if(op=="status") return@task Lighting(true,current,at=System.currentTimeMillis())
-        runCatching { usage.record(current) }
+
         val targets=if(id!=null) listOf(current.single { it.id==id }) else selectLamps(current,rooms,all)
         val active=targets.filter { it.online || (id!=null && it.conflict) }
         val skipped=(targets-active.toSet()).map { it.name }
