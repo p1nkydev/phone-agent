@@ -22,6 +22,8 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,6 +54,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val tabs = listOf(Page.HOME,Page.HOUSE,Page.SETTINGS)
     val prefs = remember { activity.getSharedPreferences("navigation",0) }
     val pager=rememberPagerState(initialPage=prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0).coerceIn(0,3)) { 4 }
+    var statsTab by rememberSaveable { mutableIntStateOf(-1) }
     var addingBill by rememberSaveable { mutableStateOf(false) }
     val pagerScope=rememberCoroutineScope()
     val sections=listOf("Прибирання","Світло","Підлога","Рахунки")
@@ -108,6 +111,24 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                         Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
                         if (page == Page.HOUSE) {
                             val tab = pager.settledPage
+                            IconButton(
+                                onClick={ statsTab=tab },
+                                enabled=!pager.isScrollInProgress,
+                                modifier=Modifier.semantics { contentDescription="Статистика · " + sections[tab] }
+                            ) {
+                                val ink=LocalContentColor.current
+                                androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
+                                    val w=size.width/24f
+                                    listOf(10f,17f,7f).forEachIndexed { index,height ->
+                                        drawRoundRect(ink,androidx.compose.ui.geometry.Offset((3f+6.5f*index)*w,(21f-height)*w),
+                                            androidx.compose.ui.geometry.Size(4.5f*w,height*w),
+                                            androidx.compose.ui.geometry.CornerRadius(w,w))
+                                    }
+                                }
+                            }
+                            if(statsTab in 0..2) {
+                                HomeStatistics(statsTab,rock,remember { activity.get<LightControl>() }) { statsTab=-1 }
+                            }
                             if (tab == 3) IconButton({ addingBill = true }) {
                                 Icon(Icons.Default.Add, "Додати послугу")
                             } else IconButton({ navigate(destinations[tab]) }) {
@@ -180,7 +201,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                         Surface(onClick={ pagerScope.launch { pager.animateScrollToPage(i) } },
                                             modifier=Modifier.weight(1f),shape=RoundedCornerShape(24.dp),
                                             color=if(chosen) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent) {
-                                            Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
+                                            Box(Modifier.then(if(chosen) Modifier.tonalWash() else Modifier).heightIn(min=48.dp),contentAlignment=Alignment.Center) {
                                                 Text(label,style=MaterialTheme.typography.labelLarge,fontWeight=if(chosen) FontWeight.Bold else FontWeight.Normal)
                                             }
                                         }
@@ -189,7 +210,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                 HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth(),
                                     pageSpacing=16.dp,verticalAlignment=Alignment.Top) { section ->
                                     when(section) {
-                                        3 -> UtilityBills(addingBill) { addingBill = false }
+                                        3 -> UtilityBills(addingBill,statsTab==3,{statsTab=-1}) { addingBill = false }
                                         2 -> FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                         1 -> LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                         else -> House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
@@ -293,7 +314,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
 @Composable internal fun Panel(active: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(Modifier.tonalWash(active).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 @Composable private fun Primary(label: String, action: () -> Unit, enabled: Boolean = true, error: Boolean = false) {
@@ -809,4 +830,29 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         drawCircle(surface,r*.25f,turret)
         drawLine(accent,center.copy(x=center.x-r*.18f,y=center.y+r*.45f),center.copy(x=center.x+r*.18f,y=center.y+r*.45f),3.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
     }
+}
+
+@Composable private fun HomeStatistics(tab:Int,rock:RockControl,control:LightControl,close:()->Unit) {
+    if(tab==0) {
+        val robot by rock.ui.collectAsStateWithLifecycle()
+        val monitor by rock.cloth.state.collectAsStateWithLifecycle()
+        val starting by rock.cloth.starting.collectAsStateWithLifecycle()
+        if(robot.paired) {
+            RobotStatsDialog(rock,!robot.busy && monitor==null && !starting,close)
+            return
+        }
+    } else {
+        val lights by control.ui.collectAsStateWithLifecycle()
+        if(lights.paired) {
+            if(tab==1) LightStatsDialog(control,lights.lamps,close)
+            else {
+                val floors by control.floors.collectAsStateWithLifecycle()
+                ComfortStats(control.heat,floors,close)
+            }
+            return
+        }
+    }
+    AlertDialog(onDismissRequest=close,title={Text("Статистика")},
+        text={ Text("Підключи "+(if(tab==0) "Roborock" else "Smart Life")+" в налаштуваннях цієї вкладки.") },
+        confirmButton={ TextButton(close) { Text("Закрити") } })
 }

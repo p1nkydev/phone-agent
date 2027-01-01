@@ -1,6 +1,7 @@
 package dev.phoneagent.lab
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -118,7 +119,7 @@ import androidx.compose.ui.text.font.FontWeight
         }
     }
     Surface(shape=RoundedCornerShape(20.dp),color=colors.surface,modifier=Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start=16.dp,end=16.dp,top=4.dp,bottom=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.background(roomGradient(zone.name,zone.online,if(zone.heating==true) .85f else .4f)).padding(start=16.dp,end=16.dp,top=4.dp,bottom=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { RoomClimate(heat,zone,canSave) }
                 if(saving) {

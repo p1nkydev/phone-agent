@@ -85,7 +85,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
     val ready=idle && !state.busy && !state.failed && state.zones.isNotEmpty()
     val colors=MaterialTheme.colorScheme
     Surface(shape=RoundedCornerShape(22.dp),color=colors.surface,modifier=Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.tonalWash().padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Івано-Франківськ",style=type.labelMedium,color=colors.onSurfaceVariant)
@@ -100,28 +100,16 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     Text(supply.label()+" °C",style=type.titleMedium)
                 }
             }
-            Row(Modifier.fillMaxWidth().background(colors.surfaceVariant,RoundedCornerShape(16.dp)).padding(4.dp)) {
-                listOf("Вручну","За прогнозом").forEachIndexed { index,label ->
-                    val chosen=(auto!=null)==(index==1)
-                    Surface(onClick={
-                        if(index==1 && !chosen) scope.launch(Dispatchers.IO) { control.enableForecast() }
-                        else if(index==0 && auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
-                    },enabled=if(index==0) idle && !state.busy else ready && away.isEmpty(),shape=RoundedCornerShape(13.dp),
-                        color=if(chosen) colors.primary else colors.surfaceVariant,
-                        modifier=Modifier.weight(1f).semantics { selected=chosen }) {
-                        Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
-                            Text(label,style=type.labelLarge)
-                        }
-                    }
-                }
+            HomeModeSelector("Вручну","За прогнозом",auto!=null,idle && !state.busy,ready && away.isEmpty()) { smart ->
+                if(smart && auto==null) scope.launch(Dispatchers.IO) { control.enableForecast() }
+                else if(!smart && auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
             }
             Text(if(away.isNotEmpty()) "Прогноз призупинено до повернення." else if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "Температуру можна змінювати в кожній кімнаті.",style=type.bodySmall)
-            ComfortStats(heat,state)
             if(notice.isNotBlank()) Text(notice,style=type.bodySmall)
             NightSummary(control,state)
             Surface(onClick={scene=if(away.isEmpty()) Scene.AWAY else Scene.HOME},
                 enabled=ready,shape=RoundedCornerShape(18.dp),color=colors.secondaryContainer) {
-                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically,
+                Row(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(colors.secondaryContainer,colors.primaryContainer))).padding(16.dp),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Icon(if(away.isEmpty()) Icons.Default.Home else Icons.Default.Place,null)
                     Column(Modifier.weight(1f)) {

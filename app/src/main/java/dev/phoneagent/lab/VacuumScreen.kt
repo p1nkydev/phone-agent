@@ -10,7 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -71,7 +71,6 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             RefreshRooms("Roborock S5 Max",snap?.at?:0L,ui.busy,!ui.busy,{ action("status") }) {
-                RobotStatsButton(rock,!ui.busy && monitor==null && !starting)
                 if(ui.problem || snap==null && !ui.busy) {
                     Text(ui.hint.ifBlank { "Немає актуальних даних" },color=colors.error)
                     OutlinedButton({action("status")},enabled=!ui.busy) { Text("Оновити стан") }
@@ -79,7 +78,9 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                 if(snap==null) return@RefreshRooms
                 Surface(shape=RoundedCornerShape(24.dp),color=colors.primaryContainer,
                     contentColor=colors.onPrimaryContainer,modifier=Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.background(Brush.horizontalGradient(listOf(
+                        colors.primaryContainer,colors.secondaryContainer,colors.tertiaryContainer
+                    ))).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                                 Text(snap.title,style=type.headlineSmall,fontWeight=FontWeight.Bold)
@@ -123,20 +124,7 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                     }
                     return@RefreshRooms
                 }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.height(IntrinsicSize.Min)) {
-                    listOf(false,true).forEach { water ->
-                        val chosen=water==wet
-                        Surface(onClick={wet=water},enabled=!ui.busy,shape=RoundedCornerShape(18.dp),
-                            color=if(chosen) colors.primary else colors.surface,
-                            modifier=Modifier.weight(1f).fillMaxHeight().semantics { this.selected=chosen }) {
-                            Row(Modifier.padding(horizontal=10.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically,
-                                horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                                if(water) DropMark() else Icon(Icons.Default.Star,null,Modifier.size(18.dp))
-                                Text(if(water) "З миттям" else "Сухе",style=type.titleSmall,fontWeight=FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
+                HomeModeSelector("Сухе","З миттям",wet,!ui.busy,!ui.busy) { wet=it }
                 androidx.compose.animation.AnimatedContent(targetState=wet,label="Параметри миття") { washing ->
                     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(washing) {
@@ -169,7 +157,7 @@ private val levels=listOf(201 to "Мало",202 to "Помірно",203 to "Ба
                 }
                 if(names.isEmpty()) Text("Немає підписаних кімнат. Перевір карту в Roborock.")
                 RoomGrid(names,{roomSurface(it,it in selected)},tileModifier={ name ->
-                    Modifier.fillMaxSize().clickable(enabled=!ui.busy) {
+                    Modifier.fillMaxSize().background(roomGradient(name,name in selected)).clickable(enabled=!ui.busy) {
                         selected=ArrayList(if(name in selected) selected-name else selected+name)
                     }.semantics { this.selected=name in selected }
                 }) { name ->
@@ -228,17 +216,4 @@ private fun attachment(value:Boolean?)=when(value) {
     true -> "встановлено"
     false -> "знято"
     null -> "невідомо"
-}
-
-@Composable private fun DropMark() {
-    val ink=LocalContentColor.current
-    Canvas(Modifier.size(18.dp)) {
-        val d=size.width
-        drawPath(Path().apply {
-            moveTo(d*.5f,0f)
-            cubicTo(.43f*d,.15f*d,.12f*d,.4f*d,.12f*d,.61f*d)
-            cubicTo(.12f*d,1.1f*d,.88f*d,1.1f*d,.88f*d,.61f*d)
-            cubicTo(.88f*d,.4f*d,.57f*d,.15f*d,.5f*d,0f)
-        },ink)
-    }
 }

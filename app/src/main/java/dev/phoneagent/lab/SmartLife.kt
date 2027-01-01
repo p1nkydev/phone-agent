@@ -150,11 +150,37 @@ internal object Sharing {
         }.distinctBy { it.getString("id") }
     }
 
-    private fun readZone(s:JSONObject,d:JSONObject):HeatingZone {
+    // The home list may lag behind a device write. Query the same detail
+    // endpoint as lighting and only merge the detector field for the exact id.
+    private fun windowDetails(s:JSONObject,devices:List<JSONObject>):Map<String,JSONObject> =
+        devices.filter { it.optString("category")=="wk" && "window_check" in props(it) }
+            .chunked(10).flatMap { batch ->
+                val ids=batch.joinToString(",") { it.getString("id") }
+                runCatching {
+                    JSONArray(call(s,"/v1.0/m/life/ha/devices/detail",JSONObject().put("devIds",ids))).items()
+                }.getOrDefault(emptyList())
+            }.associateBy { it.optString("id") }
+
+    internal fun windowReport(summary:JSONObject,detail:JSONObject?):Boolean? {
+        if(summary.optString("category")!="wk" || available(summary)!=true) return null
+        val exact=detail?.takeIf { it.optString("id")==summary.getString("id") }
+        if(available(exact)==false) return null
+        val value=props(exact)["window_check"] ?: props(summary)["window_check"]
+        return when(value?.toString()?.trim()?.lowercase()) {
+            "1","true" -> true
+            "0","false" -> false
+            else -> null
+        }
+    }
+
+    private fun readZone(s:JSONObject,d:JSONObject,detail:JSONObject?=null):HeatingZone {
         val id=d.getString("id")
         require(id.matches(Regex("[a-zA-Z0-9_-]+")))
         val spec=runCatching { JSONObject(call(s,"/v1.1/m/life/$id/specifications")) }.getOrDefault(JSONObject())
-        return parseZone(id,d.getString("name").trim(),d.optString("category"),available(d)==true,props(d),spec)
+        return parseZone(id,d.getString("name").trim(),d.optString("category"),available(d)==true,
+            props(d).let { values ->
+                if("window_check" in values) values+("window_check" to windowReport(d,detail)) else values
+            },spec)
     }
 
     // Re-read each selected device before dispatch. A partial batch is never retried.
@@ -192,19 +218,27 @@ internal object Sharing {
         val desired=!requireNotNull(z.window)
         fun read()=devices(s).singleOrNull { it.getString("id")==z.id && it.optString("category")=="wk" }
             ?: throw LightError("Термостат недоступний")
-        val fresh=readZone(s,read())
+        val summary=read()
+        val fresh=readZone(s,summary,windowDetails(s,listOf(summary))[z.id])
         if(!fresh.online || fresh.name!=z.name || fresh.window==null)
             throw LightError("Онови дані термостата")
         if(fresh.window==desired) return desired
         val cmd=JSONArray().put(JSONObject().put("code","window_check").put("value",desired))
         if(call(s,"/v1.1/m/thing/${z.id}/commands",JSONObject().put("commands",cmd),true)=="false")
             throw LightError("Smart Life відхилив зміну")
-        for(wait in listOf(600L,1400L,2400L,3600L)) {
+        var reported:Boolean?=null
+        for(wait in listOf(750L,1750L,3000L,5000L)) {
             Thread.sleep(wait)
             val device=read()
-            if(available(device)==true && props(device)["window_check"]==desired) return desired
+            val detail=windowDetails(s,listOf(device))[z.id]
+            reported=windowReport(device,detail)
+            if(reported==desired) return desired
         }
-        throw LightError("Smart Life не підтвердив зміну. Онови дані перед повтором.")
+        throw LightError(when(reported) {
+            true -> "Детектор залишається ввімкненим у Smart Life. Перевір налаштування термостата."
+            false -> "Детектор залишається вимкненим у Smart Life. Перевір налаштування термостата."
+            null -> "Термостат не повідомив стан детектора. Онови дані."
+        })
     }
 
     fun floors(s:JSONObject,expected:HeatingZone?,raw:Int?):Floors {
@@ -215,7 +249,11 @@ internal object Sharing {
         }
         fun snapshot(zones:List<HeatingZone>,msg:String="",failed:Boolean=false) =
             Floors(zones.sortedBy { it.name },message=msg,failed=failed,at=System.currentTimeMillis(),other=other)
-        if (expected==null) return snapshot(candidates.map { readZone(s,it) })
+        fun readAll(rows:List<JSONObject>):List<HeatingZone> {
+            val details=windowDetails(s,rows)
+            return rows.map { readZone(s,it,details[it.getString("id")]) }
+        }
+        if (expected==null) return snapshot(readAll(candidates))
         val id=expected.id
         val fresh=candidates.singleOrNull { it.getString("id")==id }?.let { readZone(s,it) }
             ?: throw LightError("Термостат не знайдено. Онови список.")
@@ -234,7 +272,7 @@ internal object Sharing {
                 break
             }
         }
-        return snapshot(after.map { readZone(s,it) },fresh.name+if(confirmed) " · температуру підтверджено" else " · зміну не підтверджено",!confirmed)
+        return snapshot(readAll(after),fresh.name+if(confirmed) " · температуру підтверджено" else " · зміну не підтверджено",!confirmed)
     }
 
     fun list(s:JSONObject):List<Lamp> {

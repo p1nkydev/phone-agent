@@ -65,7 +65,7 @@ internal fun List<MonthlyBill>.settledAfter(id: Int) = any { it.id == id && it.a
     all { it.id == id || it.paid || it.amount?.signum() == 0 }
 
 @Composable
-internal fun UtilityBills(adding: Boolean, closeAdd: () -> Unit) {
+internal fun UtilityBills(adding: Boolean, showStats:Boolean, closeStats:()->Unit, closeAdd: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("utility_bills", Context.MODE_PRIVATE) }
     var period by rememberSaveable { mutableStateOf(YearMonth.now().minusMonths(1).toString()) }
@@ -82,6 +82,16 @@ internal fun UtilityBills(adding: Boolean, closeAdd: () -> Unit) {
     val scope = rememberCoroutineScope()
     var deleting by remember { mutableIntStateOf(-1) }
     var celebrate by rememberSaveable { mutableStateOf(false) }
+    if(showStats) {
+        val summary=remember(month,count,revision) {
+            val data=prefs.all
+            (0L..5L).map { offset ->
+                val m=month.minusMonths(offset)
+                m to monthlyBills(data,count,m)
+            }
+        }
+        BillStatsDialog(summary,closeStats)
+    }
     if (adding) {
         var name by rememberSaveable { mutableStateOf("") }
         AlertDialog(onDismissRequest=closeAdd, title={ Text("Нова послуга") },
@@ -140,7 +150,7 @@ internal fun UtilityBills(adding: Boolean, closeAdd: () -> Unit) {
             val prefix = "$id.$period."
             fun read(field: String) = bill.fields.getValue(field)
             val empty = bill.fields.values.all { it.isBlank() }
-            Panel {
+            Panel(active=bill.paid) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Checkbox(checked=bill.paid, enabled=amount?.signum()==1, onCheckedChange={ checked ->
                         val edit = prefs.edit()
@@ -211,4 +221,36 @@ internal fun UtilityBills(adding: Boolean, closeAdd: () -> Unit) {
             }
         } }
     }
+}
+
+@Composable private fun BillStatsDialog(months:List<Pair<YearMonth,List<MonthlyBill>>>,close:()->Unit) {
+    val type=MaterialTheme.typography
+    val colors=MaterialTheme.colorScheme
+    AlertDialog(onDismissRequest=close,title={Text("Рахунки за 6 місяців")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            val all=months.flatMap { it.second }
+            val paid=all.filter { it.paid }.sumOf { it.amount ?: BigDecimal.ZERO }
+            val due=all.filterNot { it.paid }.sumOf { it.amount ?: BigDecimal.ZERO }
+            if(all.none { it.amount!=null }) Text("Введи покази або фіксовану плату, щоб побачити суми.")
+            else {
+                Text("Сплачено за період",style=type.labelLarge)
+                Text("$paid ₴",style=type.headlineMedium,color=colors.primary)
+                Text("Залишилось $due ₴ за введеними даними",style=type.bodySmall)
+            }
+            for((month,items) in months) {
+                HorizontalDivider()
+                val charges=items.mapNotNull { it.amount }
+                val total=charges.fold(BigDecimal.ZERO,BigDecimal::add)
+                val settled=items.filter { it.paid }.sumOf { it.amount ?: BigDecimal.ZERO }
+                Text("%02d.%04d".format(month.monthValue,month.year),style=type.titleSmall)
+                if(charges.isEmpty()) Text("Немає даних",style=type.bodySmall)
+                else {
+                    Text("Сплачено $settled ₴ з $total ₴",style=type.bodyMedium)
+                    if(total.signum()>0) LinearProgressIndicator(
+                        progress={settled.divide(total,4,RoundingMode.HALF_UP).toFloat()},modifier=Modifier.fillMaxWidth())
+                    if(charges.size<items.size) Text("Неповні дані",style=type.bodySmall,color=colors.onSurfaceVariant)
+                }
+            }
+        }
+    },confirmButton={TextButton(close) { Text("Закрити") }})
 }
