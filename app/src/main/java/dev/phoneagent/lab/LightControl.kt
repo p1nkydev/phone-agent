@@ -170,6 +170,7 @@ internal class LightControl(context:Context) {
         ui.value=next
         return next
     }
+    val nights=Nights(context.applicationContext)
     val heat=HeatStore(context.applicationContext)
     init { if(vault.paired && heat.active.value!=null) heat.history.schedule() }
     // Passive sampling is independent of the weather worker and never dispatches commands.
@@ -246,13 +247,41 @@ internal class LightControl(context:Context) {
         heat.stop(if(skipped>0) "Не всі цілі відновлено. Перевір недоступні або змінені кімнати." else "")
         if(restore.isNotEmpty()) dispatch(Scene.HOME,restore,false,true)
     }
+    @Synchronized fun changeWindow(zone:HeatingZone) {
+        if(!vault.paired) return
+        floors.value=floors.value.copy(busy=true)
+        floors.value=try { routed { Sharing.window(Sharing.session(vault),zone) } }
+        catch(e:Exception) { floors.value.copy(busy=false,failed=true,message=lightFailure(e)) }
+    }
+    @Synchronized fun nightTick() {
+        val n=nights.config.value
+        if(!vault.paired) return
+        if(!nights.pending() && n.cycle(java.time.LocalDateTime.now(java.time.ZoneId.of("Europe/Kyiv")))==null) {
+            nights.reconcile(emptyList()) { _,_ -> }
+            nights.stopIfIdle()
+            return
+        }
+        try {
+            routed {
+                val s=Sharing.session(vault)
+                val snapshot=Sharing.floors(s,null,null)
+                floors.value=snapshot
+                nights.reconcile(snapshot.zones) { zone,raw ->
+                    val after=Sharing.floors(s,zone,raw)
+                    floors.value=after
+                    check(!after.failed && after.zones.any { it.id==zone.id && it.target==raw })
+                }
+            }
+            nights.stopIfIdle()
+        } catch(e:Exception) { nights.report("Перевір нічні цілі · "+lightFailure(e)) }
+    }
     @Synchronized fun weatherTick(forecast:Outlook) {
         val scene=heat.active.value?.let { Scene.valueOf(it) } ?: return
         if(!vault.paired || !forecast.fresh(System.currentTimeMillis())) return
         try {
             val current=routed { Sharing.floors(Sharing.session(vault),null,null) }
             observe(current)
-            val changes=heat.automatic(scene,current.zones,forecast)
+            val changes=heat.automatic(scene,current.zones.filterNot { nights.held(it.id) },forecast)
             if(changes.isEmpty()) floors.value=current
             else dispatch(scene,changes,true,true)
             if(heat.active.value!=null && !floors.value.failed) {
@@ -286,7 +315,7 @@ internal class LightControl(context:Context) {
         ui.value=Lighting(true,busy=true)
         Lighting(true,Sharing.list(Sharing.session(vault)),at=System.currentTimeMillis())
     }
-    fun reset()=task(local=true) { usage.clear(); heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
+    fun reset()=task(local=true) { usage.clear(); nights.clear(); heat.clear(); floors.value=Floors(); user="";vault.forget();failures.value=emptyMap();Lighting(false) }
     fun run(op:String="status",rooms:List<String> = emptyList(),value:Int=0,all:Boolean=false,id:String?=null):Lighting=task {
         val s=Sharing.session(vault)
         val current=Sharing.list(s)

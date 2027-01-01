@@ -188,6 +188,19 @@ internal object Sharing {
             if(missing.isEmpty()) "" else " · Не підтверджено — "+missing.joinToString { it.zone.name })
     }
 
+    fun window(s:JSONObject,z:HeatingZone):Floors {
+        val old=requireNotNull(z.window)
+        val fresh=floors(s,null,null).zones.single { it.id==z.id }
+        require(fresh.online && fresh.name==z.name && fresh.window==old)
+        val cmd=JSONArray().put(JSONObject().put("code","window_check").put("value",!old))
+        if(call(s,"/v1.1/m/thing/${z.id}/commands",JSONObject().put("commands",cmd),true)=="false")
+            throw LightError("Smart Life відхилив зміну")
+        Thread.sleep(1500)
+        val after=floors(s,null,null)
+        return if(after.zones.any { it.id==z.id && it.online && it.window==!old }) after
+            else after.copy(message="Детектор · зміна не підтверджена, онови дані",failed=true)
+    }
+
     fun floors(s:JSONObject,expected:HeatingZone?,raw:Int?):Floors {
         val all=devices(s).filter { it.optString("category")!="dj" }
         val candidates=all.filter { it.optString("category")=="wk" || "temp_set" in props(it) }
