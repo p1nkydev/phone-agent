@@ -20,6 +20,7 @@ import java.util.Base64
 internal fun billAmount(previous: String, current: String, rate: String, fee: String): BigDecimal? {
     fun number(s: String) = s.trim().replace(',', '.')
         .takeIf { it.matches(Regex("[0-9]{1,12}(\\.[0-9]{1,8})?")) }?.toBigDecimal()
+    if (listOf(previous,current,rate,fee).all { it.isBlank() }) return null
     val fixed = number(fee.ifBlank { "0" }) ?: return null
     val usage = if (previous.isBlank() && current.isBlank() && rate.isBlank()) BigDecimal.ZERO else {
         val delta = (number(current) ?: return null) - (number(previous) ?: return null)
@@ -72,6 +73,7 @@ internal fun UtilityBills() {
                 else -> ""
             })
             val title = get("$id.title", defaults.getOrNull(id) ?: "Послуга " + (id+1))
+            val empty = listOf("before","after","rate","fee").all { read(it).isBlank() }
             val amount = billAmount(read("before"),read("after"),read("rate"),read("fee"))
             if (amount != null) {
                 total += amount
@@ -85,7 +87,14 @@ internal fun UtilityBills() {
                 if (opened == id) key(id,period) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         fun save(k: String, v: String) {
-                            prefs.edit().putString(k,v).apply()
+                            val edit = prefs.edit().putString(k,v)
+                            // Freeze inherited values when this month gets its own reading.
+                            if (k == prefix + "after" && v.isNotBlank()) {
+                                for (part in listOf("before","rate","fee")) {
+                                    if (read(part).isNotBlank()) edit.putString(prefix+part,read(part))
+                                }
+                            }
+                            edit.apply()
                             revision++
                         }
                         @Composable fun field(k: String, label: String, value: String, numeric: Boolean = false) {
@@ -99,7 +108,7 @@ internal fun UtilityBills() {
                         field(prefix+"after","Новий показ",read("after"),true)
                         field(prefix+"rate","Тариф, ₴ за одиницю",read("rate"),true)
                         field(prefix+"fee","Фіксована плата, ₴",read("fee"),true)
-                        Text(if(amount == null) "Перевір числа, тариф і порядок показів" else "Нараховано $amount ₴",
+                        Text(if(empty) "Введи покази й тариф або фіксовану плату" else if(amount == null) "Перевір числа, тариф і порядок показів" else "Нараховано $amount ₴",
                             style=MaterialTheme.typography.titleMedium)
                         Text("Реквізити для всіх місяців",style=MaterialTheme.typography.labelLarge)
                         field("$id.name","Отримувач",get("$id.name"))
