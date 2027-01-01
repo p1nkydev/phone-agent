@@ -52,6 +52,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val tabs = listOf(Page.HOME,Page.HOUSE,Page.SETTINGS)
     val prefs = remember { activity.getSharedPreferences("navigation",0) }
     val pager=rememberPagerState(initialPage=prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0).coerceIn(0,3)) { 4 }
+    var addingBill by rememberSaveable { mutableStateOf(false) }
     val pagerScope=rememberCoroutineScope()
     val sections=listOf("Прибирання","Світло","Підлога","Рахунки")
     val destinations=listOf(Page.VACUUM_SETTINGS,Page.LIGHT_SETTINGS,Page.FLOOR_SETTINGS)
@@ -105,8 +106,13 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                        if(page==Page.HOUSE && pager.currentPage < destinations.size) IconButton({navigate(destinations[pager.currentPage])}) {
-                            Icon(Icons.Default.Settings,"Налаштування · "+sections[pager.currentPage])
+                        if (page == Page.HOUSE) {
+                            val tab = pager.settledPage
+                            if (tab == 3) IconButton({ addingBill = true }) {
+                                Icon(Icons.Default.Add, "Додати послугу")
+                            } else IconButton({ navigate(destinations[tab]) }) {
+                                Icon(Icons.Default.Settings, "Налаштування · " + sections[tab])
+                            }
                         }
                         if(page==Page.HOME) IconButton(onClick={ navigate(Page.HISTORY) }) {
                             Icon(Icons.Default.DateRange,"Історія дзвінків")
@@ -183,7 +189,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                 HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth(),
                                     pageSpacing=16.dp,verticalAlignment=Alignment.Top) { section ->
                                     when(section) {
-                                        3 -> UtilityBills()
+                                        3 -> UtilityBills(addingBill) { addingBill = false }
                                         2 -> FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                         1 -> LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
                                         else -> House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
