@@ -1,7 +1,6 @@
 package dev.phoneagent.lab
 
 import android.content.*
-import android.net.Uri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.YearMonth
-import java.util.Base64
 
 internal fun billAmount(previous: String, current: String, rate: String, fee: String): BigDecimal? {
     fun number(s: String) = s.trim().replace(',', '.')
@@ -29,19 +27,6 @@ internal fun billAmount(previous: String, current: String, rate: String, fee: St
         delta * tariff
     }
     return (usage + fixed).setScale(2, RoundingMode.HALF_UP)
-}
-
-internal fun paymentLink(name: String, iban: String, code: String, purpose: String, amount: BigDecimal): String? {
-    if (!iban.matches(Regex("UA[0-9]{27}")) || !code.matches(Regex("[0-9]{8}"))) return null
-    val digits = iban.drop(4) + "3010" + iban.substring(2,4)
-    if (digits.fold(0) { r, c -> (10*r + c.digitToInt()) % 97 } != 1) return null
-    if (name.isBlank() || purpose.isBlank() || name.length > 70 || purpose.length > 140 ||
-        (name + purpose).any { it.isISOControl() } || amount.signum() <= 0 || amount.scale() != 2 ||
-        amount.toPlainString().length > 12) return null
-    val payload = listOf("BCD","002","1","UCT","",name,iban,"UAH" + amount.toPlainString(),
-        code,"","",purpose,"").joinToString("\n")
-    val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray())
-    return "https://bank.gov.ua/qr/$encoded".takeIf { encoded.length <= 475 }
 }
 
 @Composable
@@ -60,7 +45,7 @@ internal fun UtilityBills() {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton({ period = month.minusMonths(1).toString() }) { Text("‹ Назад") }
-            Text(period, Modifier.padding(top=12.dp))
+            Text("%02d.%04d".format(month.monthValue,month.year), Modifier.padding(top=12.dp))
             TextButton({ period = month.plusMonths(1).toString() }, enabled = month < YearMonth.now()) { Text("Далі ›") }
         }
         var total = BigDecimal.ZERO
@@ -110,34 +95,11 @@ internal fun UtilityBills() {
                         field(prefix+"fee","Фіксована плата, ₴",read("fee"),true)
                         Text(if(empty) "Введи покази й тариф або фіксовану плату" else if(amount == null) "Перевір числа, тариф і порядок показів" else "Нараховано $amount ₴",
                             style=MaterialTheme.typography.titleMedium)
-                        Text("Реквізити для всіх місяців",style=MaterialTheme.typography.labelLarge)
-                        field("$id.name","Отримувач",get("$id.name"))
-                        field("$id.iban","IBAN",get("$id.iban"))
-                        field("$id.code","ЄДРПОУ",get("$id.code"))
-                        field("$id.purpose","Призначення з особовим рахунком",get("$id.purpose"))
-                        Text("Встав {month} для автоматичної підстановки місяця.")
-                        val name = get("$id.name").trim()
-                        val iban = get("$id.iban").replace(" ","").uppercase()
-                        val code = get("$id.code").trim()
-                        val purpose = get("$id.purpose").replace("{month}",period).trim()
-                        val link = amount?.let { paymentLink(name,iban,code,purpose,it) }
-                        if(link == null) Text("Для переходу перевір суму, IBAN, 8 цифр ЄДРПОУ, назву й призначення.")
-                        else {
-                            var failed by remember(link) { mutableStateOf(false) }
-                            Text("Звір із платіжкою. Натисни на поле, щоб скопіювати.")
-                            listOf(name,iban,code,purpose,amount!!.toPlainString()).forEach { value ->
-                                Text(value, Modifier.fillMaxWidth().clickable {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        ?.setPrimaryClip(ClipData.newPlainText("Платіж",value))
-                                }.padding(vertical=6.dp))
-                            }
-                            Button({
-                                failed = runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link))
-                                        .setPackage("ua.raiffeisen.myraif"))
-                                }.isFailure
-                            },Modifier.fillMaxWidth()) { Text("Перейти в MyRaif · $amount ₴") }
-                            if(failed) Text("MyRaif не відкрив посилання. Скопіюй поля для платежу за IBAN.")
+                        if (amount != null && amount.signum() > 0) {
+                            OutlinedButton({
+                                context.getSystemService(ClipboardManager::class.java)
+                                    ?.setPrimaryClip(ClipData.newPlainText(title,amount.toPlainString()))
+                            }, Modifier.fillMaxWidth()) { Text("Копіювати суму") }
                         }
                     }
                 }
@@ -149,6 +111,6 @@ internal fun UtilityBills() {
             count++
             prefs.edit().putInt("count",count).apply()
         }) { Text("+ Додати послугу") }
-        Text("Дані зберігаються на пристрої. Покази постачальникам не передаються. Перевір і підтвердь платіж у банку.")
+        Text("Дані зберігаються на пристрої. Покази постачальникам не передаються.")
     }
 }
