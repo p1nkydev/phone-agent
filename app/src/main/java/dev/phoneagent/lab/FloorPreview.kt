@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (System.currentTimeMillis()-state.at>30000) refresh()
     }
+    val pauses by control.air.pauses.collectAsStateWithLifecycle()
     val batch by control.applying.collectAsStateWithLifecycle()
     RefreshRooms("Тепла підлога",state.at,state.busy && saving==null && !batch,!state.busy && saving==null,{refresh()}) {
         HeatPanel(control,state,saving==null)
@@ -52,13 +53,13 @@ import androidx.compose.ui.text.font.FontWeight
             Text("Не знайдено термостатів. Перевір доступ до нових пристроїв у Smart Life.")
         state.zones.forEach { zone ->
             key(zone.id) {
-                FloorCard(control.heat,zone,saving==zone.id,!state.busy && saving==null && !state.failed) { refresh(zone,it) }
+                FloorCard(control.heat,zone,pauses[zone.id],saving==zone.id,!state.busy && saving==null && !state.failed) { refresh(zone,it) }
             }
         }
     }
 }
 
-@Composable private fun FloorCard(heat:HeatStore,zone:HeatingZone,saving:Boolean,canSave:Boolean,apply:(Int)->Unit) {
+@Composable private fun FloorCard(heat:HeatStore,zone:HeatingZone,pause:Pause?,saving:Boolean,canSave:Boolean,apply:(Int)->Unit) {
     val type=MaterialTheme.typography
     val colors=MaterialTheme.colorScheme
     val goals by heat.goals.collectAsStateWithLifecycle()
@@ -126,6 +127,10 @@ import androidx.compose.ui.text.font.FontWeight
                     Spacer(Modifier.width(12.dp))
                     CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
                 }
+            }
+            if(pause!=null) {
+                val until=java.time.Instant.ofEpochMilli(pause.until).atZone(homeZone).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                Text("Провітрювання · до $until",style=type.labelLarge,color=colors.primary)
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if(maxWidth<268.dp || LocalDensity.current.fontScale>1.2f) {
@@ -209,36 +214,35 @@ import androidx.compose.ui.text.font.FontWeight
 
 
 @Composable private fun WindowSettings(control:LightControl,state:Floors) {
-    val busy by control.windowBusy.collectAsStateWithLifecycle()
-    val error by control.windowError.collectAsStateWithLifecycle()
-    val scope=rememberCoroutineScope()
+    val air=control.air
+    val rooms by air.rooms.collectAsStateWithLifecycle()
+    val pauses by air.pauses.collectAsStateWithLifecycle()
+    val running by air.running.collectAsStateWithLifecycle()
+    val message by air.message.collectAsStateWithLifecycle()
     val type=MaterialTheme.typography
     LaunchedEffect(Unit) { if(state.zones.isEmpty()) withContext(Dispatchers.IO) { control.loadFloors() } }
-    Panel {
-        Text("Провітрювання",style=type.titleMedium)
-        Text("Детектор відкритого вікна працює на самому термостаті.",style=type.bodySmall)
-        if(state.zones.none { it.window!=null } && !state.busy) Text("Немає доступних детекторів",style=type.bodyMedium)
-        state.zones.filter { it.window!=null }.forEach { z ->
+    Panel(active=running) {
+        Text("Провітрювання",style=type.titleLarge)
+        Text("Якщо за 5 хв температура впаде на 1 °C, знизимо ціль на 15 хв. Потім повернемо її, якщо ти не змінив її вручну.",style=type.bodyMedium)
+        Text("Телефон перевіряє Smart Life приблизно раз на хвилину. Потрібні інтернет і фонове сповіщення. Без зв’язку відновлення може запізнитися.",style=type.bodySmall)
+        if(message.isNotBlank()) Text(message,color=MaterialTheme.colorScheme.error)
+        if(rooms.isNotEmpty() && !running) TextButton({air.select(rooms)}) { Text("Відновити спостереження") }
+        state.zones.forEach { z ->
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(z.name,style=type.titleSmall)
-                    val issue=error?.takeIf { it.first==z.id }?.second
+                    RoomName(z.name,z.online)
                     Text(when {
-                        busy==z.id -> "Чекаємо на Smart Life…"
-                        issue!=null -> issue
-                        !z.online -> "Немає зв’язку"
-                        z.window==true -> "Увімкнено"
+                        z.id in pauses -> if(z.id in rooms) "Пауза нагрівання" else "Повертаємо температуру"
+                        z.reason.isNotBlank() -> z.reason
+                        z.id in rooms && running -> "Спостерігаємо"
+                        z.id in rooms -> "Зупинено"
                         else -> "Вимкнено"
-                    },style=type.bodySmall,color=if(issue!=null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    },style=type.bodySmall)
                 }
-                if(busy==z.id) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
-                Switch(z.window==true,{ scope.launch(Dispatchers.IO) { control.changeWindow(z) } },
-                    enabled=z.online && busy==null && !state.busy)
+                Switch(z.id in rooms,{ on -> air.select(if(on) rooms+z.id else rooms-z.id) },
+                    enabled=z.id in rooms || (z.online && z.reason.isBlank()))
             }
         }
-        if(error!=null) TextButton({ scope.launch(Dispatchers.IO) {
-            control.loadFloors()
-            if(!control.floors.value.failed) control.windowError.value=null
-        } },enabled=busy==null && !state.busy) { Text("Оновити стан") }
+        if(rooms.isNotEmpty()) TextButton({air.select(emptySet())}) { Text("Вимкнути для всіх") }
     }
 }

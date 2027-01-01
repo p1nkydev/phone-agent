@@ -1,4 +1,4 @@
-# Personal Agent 0.19.0
+# Personal Agent 0.20.0
 
 Personal Agent is an Android app with a Ukrainian interface for home controls,
 monthly utility bills and voice-assisted SIM calls. Set up each feature separately.
@@ -13,10 +13,9 @@ Only voice calls require an OpenAI API key and Android Wireless debugging.
 Signed builds from `main` can update an existing installation with the same
 application ID and certificate. Pull request builds run tests without publishing an APK.
 
-Use the chart icon in the **Дім** header for the current tab’s statistics.
-It opens cleaning history, light usage, heating comfort or a six-month
-bill summary ending in the selected month. The adjacent action opens
-settings or adds a service on the bills tab.
+The chart icon opens cleaning history, heating comfort or the six-month bill
+summary. The lights tab has no usage tracking or statistics. Tap anywhere on
+a bill card to expand or collapse it. Its payment checkbox works separately.
 
 ## Дім · Smart Life
 
@@ -69,11 +68,19 @@ The schedule starts disabled. Android checks it roughly every 15 minutes
 with an internet connection. Power saving or loss of connectivity can delay
 both the evening change and morning restoration.
 
-In heating settings, **Провітрювання** works independently of the schedule. Its switch
-appears only when Smart Life reports a Boolean `window_check` value and
-allows writes. The app checks the device report after a change and shows any unconfirmed state. The thermostat determines how it
-detects ventilation and responds. If the switch is absent, the app does not
-simulate detection from temperature readings.
+### Ventilation
+
+In heating settings, enable **Провітрювання** for each desired room. Personal
+Agent monitors temperatures through Smart Life instead of using window_check.
+A foreground service with an ongoing notification samples roughly once per
+minute. This uses data and battery. Android sleep and cloud delays can cause
+missed readings. A 1 °C drop within five minutes triggers a temporary target
+about 3 °C below the reading, bounded by 16 °C and thermostat limits.
+The app attempts to restore the previous target after 15 minutes or when
+disabled, provided the room still has the temporary target. A second Android
+worker backs up restoration. Loss of connectivity, force-stop, unpairing or a
+locked thermostat can delay or prevent it. Check the thermostat directly if
+the app cannot restore it. A cooldown guards against repeated triggers.
 
 ## Дім · Комунальні послуги
 

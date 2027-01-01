@@ -150,7 +150,7 @@ internal fun UtilityBills(adding: Boolean, showStats:Boolean, closeStats:()->Uni
             val prefix = "$id.$period."
             fun read(field: String) = bill.fields.getValue(field)
             val empty = bill.fields.values.all { it.isBlank() }
-            Panel(active=bill.paid) {
+            Panel(active=bill.paid,toggle={opened=if(opened==id) -1 else id}) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Checkbox(checked=bill.paid, enabled=amount?.signum()==1, onCheckedChange={ checked ->
                         val edit = prefs.edit()
@@ -162,7 +162,7 @@ internal fun UtilityBills(adding: Boolean, showStats:Boolean, closeStats:()->Uni
                         edit.apply()
                         revision++
                     })
-                    Row(Modifier.weight(1f).clickable { opened=if(opened==id) -1 else id },
+                    Row(Modifier.weight(1f),
                         verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(title.ifBlank { "Послуга" },style=MaterialTheme.typography.titleMedium)

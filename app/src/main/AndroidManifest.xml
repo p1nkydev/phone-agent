@@ -21,6 +21,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".AirService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled temperature monitoring for ventilation pauses with timed restoration of thermostat targets." />
+        </service>
         <service android:name=".MopWatch" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Monitor an active user-started wet room cleaning, pause the vacuum at selected area intervals and alert the user to rinse the cloth." />
         </service>

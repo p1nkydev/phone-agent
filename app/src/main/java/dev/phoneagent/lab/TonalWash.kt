@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.lerp
 @Composable internal fun Modifier.tonalWash(active:Boolean=false):Modifier {
     val palette=MaterialTheme.colorScheme
     val base=if(active) palette.primaryContainer else palette.surface
-    val start=if(active) base else lerp(base,palette.primaryContainer,.24f)
-    val end=lerp(base,palette.tertiaryContainer,if(active) .82f else .18f)
+    val start=if(active) base else lerp(base,palette.primaryContainer,.44f)
+    val end=lerp(base,palette.tertiaryContainer,if(active) .82f else .36f)
     return background(Brush.linearGradient(listOf(start,base,end)))
 }

@@ -63,13 +63,14 @@ internal class Nights(private val context:Context) {
         val old=p.getString("held.${z.id}",null)?.let { JSONObject(it) }
         return if(old!=null && old.getInt("last")==z.target) old.getInt("base") else z.target
     }
-    fun reconcile(heat:HeatStore,zones:List<HeatingZone>,write:(HeatingZone,Int)->Unit) {
+    fun reconcile(heat:HeatStore,zones:List<HeatingZone>,paused:Set<String> = emptySet(),write:(HeatingZone,Int)->Unit) {
         val n=config.value
         val now=LocalDateTime.now(ZoneId.of("Europe/Kyiv"))
         val selected=if(n.enabled) n.rooms-away.value else emptySet()
         val ids=selected+p.all.keys.filter { it.startsWith("held.") }.map { it.removePrefix("held.") }
         val missed=mutableListOf<String>()
         for(id in ids) {
+            if(id in paused) continue
             val key="held.$id"
             val z=zones.singleOrNull { it.id==id }
             if(z==null || z.range==null || z.target==null || !z.allows(z.target)) {
