@@ -1,4 +1,4 @@
-# Personal Agent 0.17.0
+# Personal Agent 0.18.0
 
 Personal Agent is an Android app with a Ukrainian interface for home controls,
 monthly utility bills and voice-assisted SIM calls. Set up each feature separately.
@@ -33,17 +33,26 @@ command before sending another one.
 
 Check room temperature, humidity where available, and the thermostat target.
 For manual adjustments, put the thermostat in manual mode and unlock it.
-Choose a scene for a one-time change or preview forecast adjustments before
-enabling automatic control. The forecast uses Open-Meteo for Ivano-Frankivsk.
+Home is the default. Tap **Я йду** to preview a 2 °C reduction from the
+daytime targets for selected rooms. Confirm to pause their night schedule.
+Use **Я вдома** to restore the saved daytime targets and resume scheduling.
+Applying an away scene stops forecast control. Enable it again after returning. The forecast uses Open-Meteo for Ivano-Frankivsk.
 Room area, heating response time, supply temperature and up to 14 days of
 local observations help estimate how each room responds.
 
 ### Ніч і провітрювання
 
-1. Open **Дім → Тепла підлога → Ніч і провітрювання** and enable the daily schedule.
+1. Open **Дім → Тепла підлога → Нічний режим** and enable the daily schedule.
 2. Choose the rooms, start and end times in Kyiv time, and one reduction of
    1–5 °C for all selected rooms. The initial settings are 22:00–07:00 and 1 °C.
 3. Tap **Зберегти розклад**. To disable the schedule, switch it off and save again.
+
+**Враховувати інерцію** is on by default. Set bedtime and wake time, then
+review the estimated cooling and heating start times for each room. The app
+uses separate heating and cooling estimates, recent samples, supply temperature
+and a fresh forecast when available. With sparse history it uses room settings
+and fallback rates. Each lead is capped at four hours and half of the preceding
+period. Turn compensation off to switch targets at the scheduled times.
 
 For example, a 2 °C reduction changes a bedroom target from 25 °C to 23 °C.
 The actual room temperature changes gradually. Forecast adjustments skip rooms
@@ -55,7 +64,7 @@ The schedule starts disabled. Android checks it roughly every 15 minutes
 with an internet connection. Power saving or loss of connectivity can delay
 both the evening change and morning restoration.
 
-**Детектор відкритого вікна** works independently of the schedule. Its switch
+In heating settings, **Провітрювання** works independently of the schedule. Its switch
 appears only when Smart Life reports a Boolean `window_check` value and
 allows writes. Changes apply immediately. The thermostat determines how it
 detects ventilation and responds. If the switch is absent, the app does not

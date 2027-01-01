@@ -188,17 +188,23 @@ internal object Sharing {
             if(missing.isEmpty()) "" else " · Не підтверджено — "+missing.joinToString { it.zone.name })
     }
 
-    fun window(s:JSONObject,z:HeatingZone):Floors {
-        val old=requireNotNull(z.window)
-        val fresh=floors(s,null,null).zones.single { it.id==z.id }
-        require(fresh.online && fresh.name==z.name && fresh.window==old)
-        val cmd=JSONArray().put(JSONObject().put("code","window_check").put("value",!old))
+    fun window(s:JSONObject,z:HeatingZone):Boolean {
+        val desired=!requireNotNull(z.window)
+        fun read()=devices(s).singleOrNull { it.getString("id")==z.id && it.optString("category")=="wk" }
+            ?: throw LightError("Термостат недоступний")
+        val fresh=readZone(s,read())
+        if(!fresh.online || fresh.name!=z.name || fresh.window==null)
+            throw LightError("Онови дані термостата")
+        if(fresh.window==desired) return desired
+        val cmd=JSONArray().put(JSONObject().put("code","window_check").put("value",desired))
         if(call(s,"/v1.1/m/thing/${z.id}/commands",JSONObject().put("commands",cmd),true)=="false")
             throw LightError("Smart Life відхилив зміну")
-        Thread.sleep(1500)
-        val after=floors(s,null,null)
-        return if(after.zones.any { it.id==z.id && it.online && it.window==!old }) after
-            else after.copy(message="Детектор · зміна не підтверджена, онови дані",failed=true)
+        for(wait in listOf(600L,1400L,2400L,3600L)) {
+            Thread.sleep(wait)
+            val device=read()
+            if(available(device)==true && props(device)["window_check"]==desired) return desired
+        }
+        throw LightError("Smart Life не підтвердив зміну. Онови дані перед повтором.")
     }
 
     fun floors(s:JSONObject,expected:HeatingZone?,raw:Int?):Floors {

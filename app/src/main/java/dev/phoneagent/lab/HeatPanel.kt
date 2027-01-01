@@ -65,6 +65,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
 
 @Composable internal fun HeatPanel(control:LightControl,state:Floors,idle:Boolean) {
     val heat=control.heat
+    val away by control.nights.away.collectAsStateWithLifecycle()
     val forecast by heat.weather.collectAsStateWithLifecycle()
     val loading by heat.loading.collectAsStateWithLifecycle()
     val supply by heat.supply.collectAsStateWithLifecycle()
@@ -105,7 +106,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     Surface(onClick={
                         if(index==1 && !chosen) scope.launch(Dispatchers.IO) { control.enableForecast() }
                         else if(index==0 && auto!=null) scope.launch(Dispatchers.IO) { control.stopHeating() }
-                    },enabled=if(index==0) idle && !state.busy else ready,shape=RoundedCornerShape(13.dp),
+                    },enabled=if(index==0) idle && !state.busy else ready && away.isEmpty(),shape=RoundedCornerShape(13.dp),
                         color=if(chosen) colors.primary else colors.surfaceVariant,
                         modifier=Modifier.weight(1f).semantics { selected=chosen }) {
                         Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
@@ -114,54 +115,50 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     }
                 }
             }
-            Text(if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "За прогнозом · підключити всі доступні кімнати з поточними цілями.",style=type.bodySmall)
+            Text(if(away.isNotEmpty()) "Прогноз призупинено до повернення." else if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "Температуру можна змінювати в кожній кімнаті.",style=type.bodySmall)
             ComfortStats(heat,state)
             if(notice.isNotBlank()) Text(notice,style=type.bodySmall)
-            HorizontalDivider()
-            Text("Разові сценарії",style=type.titleSmall)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Scene.entries.filterNot { it==Scene.SMART }.forEach { item ->
-                    Surface(onClick={scene=item},enabled=ready,modifier=Modifier.weight(1f),
-                        shape=RoundedCornerShape(16.dp),color=colors.primaryContainer) {
-                        Column(Modifier.padding(vertical=12.dp,horizontal=3.dp),horizontalAlignment=Alignment.CenterHorizontally,
-                            verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                            Icon(when(item) {
-                                Scene.HOME -> Icons.Default.Home
-                                Scene.NIGHT -> Icons.Default.Star
-                                else -> Icons.Default.Place
-                            },null,Modifier.size(21.dp))
-                            Text(item.title,style=type.labelMedium)
-                        }
+            NightSummary(control,state)
+            Surface(onClick={scene=if(away.isEmpty()) Scene.AWAY else Scene.HOME},
+                enabled=ready,shape=RoundedCornerShape(18.dp),color=colors.secondaryContainer) {
+                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Icon(if(away.isEmpty()) Icons.Default.Home else Icons.Default.Place,null)
+                    Column(Modifier.weight(1f)) {
+                        Text(if(away.isEmpty()) "Вдома" else "Поза домом",style=type.titleMedium)
+                        Text(if(away.isEmpty()) "Поза домом −2 °C" else "Кімнат на паузі · ${away.size}",style=type.bodySmall)
                     }
+                    Text(if(away.isEmpty()) "Я йду" else "Я вдома",style=type.labelLarge)
+                    Icon(Icons.Default.KeyboardArrowRight,null)
                 }
             }
         }
     }
     scene?.let { chosen ->
-        ScenarioPreview(heat,state,chosen,weather,supply,time,{scene=null}) { changes,automatic ->
+        ScenarioPreview(heat,control.nights,state,chosen,weather,supply,time,{scene=null}) { changes,automatic ->
             scene=null
             scope.launch(Dispatchers.IO) { control.applyScene(chosen,changes,automatic) }
         }
     }
 }
 
-@Composable private fun ScenarioPreview(heat:HeatStore,state:Floors,scene:Scene,weather:Outlook?,supply:Double,
+@Composable private fun ScenarioPreview(heat:HeatStore,nights:Nights,state:Floors,scene:Scene,weather:Outlook?,supply:Double,
     time:Long,dismiss:()->Unit,apply:(List<HeatChange>,Boolean)->Unit) {
     val type=MaterialTheme.typography
-    val eligible=state.zones.filter { it.target!=null && it.allows(it.target) }
+    val eligible=state.zones.filter { (scene!=Scene.HOME || it.id in nights.away.value) && it.target!=null && it.allows(it.target) }
     val excluded=remember(scene,state.at) { mutableStateMapOf<String,Boolean>() }
     val options=eligible.map { z ->
-        val base=heat.base(z,scene)
+        val base=if(scene==Scene.AWAY) scenarioTarget(z,heat.goals.value[z.id]?.base ?: nights.original(z) ?: requireNotNull(z.target),scene) else heat.base(z,scene)
         HeatChange(z,base,suggest(z,scene,base,heat.climate(z.id),supply,weather,time))
     }
-    val chosen=options.filter { (excluded[it.zone.id]?:(!heat.included(it.zone,scene)))==false }
+    val chosen=options.filter { (excluded[it.zone.id]?:(scene!=Scene.HOME && !heat.included(it.zone,scene)))==false }
     AlertDialog(onDismissRequest=dismiss,title={Text(scene.title)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text("Разова зміна температури. Далі регулюй цілі на картках.",style=type.bodySmall)
+            Text(if(scene==Scene.AWAY) "Знизимо цілі на 2 °C від денних. Нічний розклад для вибраних кімнат призупиниться до повернення." else "Повернемо денні цілі й відновимо нічний розклад.",style=type.bodySmall)
             if(heat.active.value!=null) Text("Застосування замінить попередню автоматику.",style=type.bodySmall)
             options.forEach { (z,base,p) ->
                 val r=requireNotNull(z.range)
-                val selected=!(excluded[z.id]?:(!heat.included(z,scene)))
+                val selected=!(excluded[z.id]?:(scene!=Scene.HOME && !heat.included(z,scene)))
                 HorizontalDivider()
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Checkbox(selected,{excluded[z.id]=!it})
@@ -169,7 +166,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                 }
                 if(selected) Text(degreesLabel(r.degrees(base)),style=type.titleMedium)
             }
-            (state.zones-eligible.toSet()).forEach { Text(it.name+" · "+it.reason,style=type.bodySmall) }
+            (state.zones.filter { scene!=Scene.HOME || it.id in nights.away.value }-eligible.toSet()).forEach { Text(it.name+" · "+it.reason,style=type.bodySmall) }
         }
     },confirmButton={
         Button({apply(chosen,false)},enabled=chosen.isNotEmpty() && !state.busy && !state.failed) {
