@@ -1,10 +1,81 @@
-# Personal Agent 0.6.0
+# Personal Agent 0.17.0
+
+Personal Agent is an Android app with a Ukrainian interface for home controls,
+monthly utility bills and voice-assisted SIM calls. Set up each feature separately.
+Only voice calls require an OpenAI API key and Android Wireless debugging.
+
+## Install or update
+
+1. On Android 13 or later, open [Android debug build](https://github.com/p1nkydev/phone-agent/actions/workflows/android.yml) and select a successful run on `main`.
+2. Sign in to GitHub, download **phone-agent-lab-debug** from **Artifacts**, unzip it and install the APK.
+3. Open **Дім** for home features. For calls, follow [Phone Agent](#phone-agent).
+
+Signed builds from `main` can update an existing installation with the same
+application ID and certificate. Pull request builds run tests without publishing an APK.
+
+## Дім · Smart Life
+
+In Smart Life, go to **Профіль → Налаштування → Обліковий запис і безпека**
+and copy **User Code**. Enter it in Personal Agent’s Smart Life settings,
+select **Створити QR-код**, then scan and approve the request in Smart Life.
+The request appears as **Home Assistant** and grants account access.
+Personal Agent stores the session on the phone.
+
+### Lighting
+
+Control power and brightness by room and review usage history. If a wall switch
+cuts power, turn it back on and refresh the device list. If commands fail on
+Wi-Fi, try **Smart Life через мобільну мережу**. This uses mobile data for
+Tuya requests even while Wi-Fi is connected. Refresh after an unconfirmed
+command before sending another one.
+
+### Underfloor heating
+
+Check room temperature, humidity where available, and the thermostat target.
+For manual adjustments, put the thermostat in manual mode and unlock it.
+Choose a scene for a one-time change or preview forecast adjustments before
+enabling automatic control. The forecast uses Open-Meteo for Ivano-Frankivsk.
+Room area, heating response time, supply temperature and up to 14 days of
+local observations help estimate how each room responds.
+
+### Ніч і провітрювання
+
+1. Open **Дім → Тепла підлога → Ніч і провітрювання** and enable the daily schedule.
+2. Choose the rooms, start and end times in Kyiv time, and one reduction of
+   1–5 °C for all selected rooms. The initial settings are 22:00–07:00 and 1 °C.
+3. Tap **Зберегти розклад**. To disable the schedule, switch it off and save again.
+
+For example, a 2 °C reduction changes a bedroom target from 25 °C to 23 °C.
+The actual room temperature changes gradually. Forecast adjustments skip rooms
+while the app holds their night targets. At the end of the schedule or after
+disabling it, the app restores the previous target if the thermostat still
+reports the night value. A manual change takes precedence.
+
+The schedule starts disabled. Android checks it roughly every 15 minutes
+with an internet connection. Power saving or loss of connectivity can delay
+both the evening change and morning restoration.
+
+**Детектор відкритого вікна** works independently of the schedule. Its switch
+appears only when Smart Life reports a Boolean `window_check` value and
+allows writes. Changes apply immediately. The thermostat determines how it
+detects ventilation and responds. If the switch is absent, the app does not
+simulate detection from temperature readings.
+
+## Дім · Комунальні послуги
+
+Add a service, enter its tariff and meter readings, and copy the calculated
+amount into your banking app. Previous readings are kept locally. After paying,
+mark the service as paid to update the monthly total and see when all bills
+are covered. Payment status is entered manually. Removing a service preserves
+earlier history.
 
 ## Дім · Roborock S5 Max
 
 Open Дім, request an email code and sign in to Roborock. Use the refresh
 control to check the current battery and room list. Select named rooms,
 power and 1–3 passes. Choosing a new power changes the robot's setting.
+For wet cleaning, check mop detection, choose water flow and configure rinse
+pauses. Allow notifications for rinse reminders. Cleaning history is available in the app.
 To refresh names after editing rooms, disconnect and reconnect Roborock.
 
 The optional ChatGPT switch requires pairing with the private bridge (0.4.0+).
@@ -27,7 +98,11 @@ local ADB runtime. No separate Shizuku app, desktop or root is needed.
 The embedded runtime, actual two-way telephone audio and automatic port detection
 require physical-device validation on each supported Android version.
 
-## Quick start
+### Call setup
+
+Choose a model, preview a supported voice, edit the greeting and speaking style,
+and set the maximum call duration in seconds. The limit includes dialing and
+ringing. Carrier and API charges may apply.
 
 1. Install the signed debug artifact from the Android debug build workflow. Existing
    installations using the same signing certificate can update in place.
@@ -51,7 +126,7 @@ require physical-device validation on each supported Android version.
    stops after delivering the result. The independent shell watchdog still bounds
    the call and verifies hangup.
 
-## Architecture
+## Architecture and development
 
 - `:domain` (plain Kotlin/JVM): profile, model selection, ports, call use case,
   conversation completion, DTMF, PCM and unit tests.
@@ -73,25 +148,43 @@ encrypted app-local history and may contain personal information; clear history
 from Settings. The diagnostic journal is bounded to 250 events and contains
 fixed status codes and redacted exception stack frames.
 
+### Build and test
+
 Build using JDK 17, Android SDK 35, Gradle wrapper:
 
 ```sh
 ./gradlew :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Version 0.5.2 retains all four voice model choices, custom introduction,
-optional consent question, arbitrary positive integer call duration in seconds,
-DTMF and existing voice turn timing/farewell. CI signing and the application ID
-remain unchanged.
-
 The connection screen shows saved integrations without displaying their
 credential fields. Settings navigate back after successful writes; failures
-keep the current form open. No runtime or receiver is armed automatically at
-boot. On Android 17, trusted Wi-Fi networks can support automatic ADB
-reconnection, but actual on-phone discovery and bootstrap still require
-physical-device validation.
+keep the current form open. The embedded runtime depends on device firmware and Wireless debugging availability.
 
-## Faster call opening (0.5.2)
+## Persistent debug signing (v0.4.2 onward)
+
+Main-branch APKs use one persistent debug signing certificate. GitHub Actions
+restores the keystore from the encrypted repository secret `PHONE_AGENT_DEBUG_KEYSTORE_BASE64`,
+verifies the APK certificate, and removes the restored file. PR builds compile and
+test without publishing an installable APK.
+
+One-time setup (on a trusted computer with JDK 17 and GitHub CLI):
+
+```sh
+gh auth login
+bash scripts/setup-debug-signing.sh
+```
+
+The setup script creates a private local PKCS12 keystore and stores it in the
+repository secret; it refuses to overwrite an existing secret. Retain a secure
+backup of the file it reports. The standard debug keystore password is **not**
+a security boundary; the private key must remain private. Never commit it.
+Existing APKs signed with a previous ephemeral CI key require one final reinstall.
+Subsequent main APKs can be upgraded in place as long as the signing key and
+application ID remain unchanged. For local builds with the same certificate, set
+`PHONE_AGENT_DEBUG_KEYSTORE` to the absolute path to the retained keystore.
+
+<details>
+<summary>Call timing and audio diagnostics</summary>
 
 The voice transport starts connecting during ringing. Realtime also configures
 the session then; Live starts its model session only after verified ACTIVE.
@@ -110,9 +203,10 @@ test uses DIRECT. The diagnostic journal includes `answer_to_first_pcm_ms`
 (measured from Telecom's verified ACTIVE state to the first accepted uplink
 write, not the exact time speech becomes audible on the peer's phone).
 
----
+</details>
 
-## Historical release notes (older versions only)
+<details>
+<summary>Historical release notes and experimental setup through 0.5.8</summary>
 
 The following sections describe previous builds and their historical POC steps,
 not the current setup instructions.
@@ -471,30 +565,6 @@ and farewell. User-authored greeting and arbitrary positive call duration
 remain unchanged. See shell-runtime/THIRD_PARTY.md for dependencies.
 
 
-## Persistent debug signing (v0.4.2 onward)
-
-Main-branch APKs use one persistent debug signing certificate. GitHub Actions
-restores the keystore from the encrypted repository secret `PHONE_AGENT_DEBUG_KEYSTORE_BASE64`,
-verifies the APK certificate, and removes the restored file. PR builds compile and
-test without publishing an installable APK.
-
-One-time setup (on a trusted computer with JDK 17 and GitHub CLI):
-
-```sh
-gh auth login
-bash scripts/setup-debug-signing.sh
-```
-
-The setup script creates a private local PKCS12 keystore and stores it in the
-repository secret; it refuses to overwrite an existing secret. Retain a secure
-backup of the file it reports. The standard debug keystore password is **not**
-a security boundary; the private key must remain private. Never commit it.
-Existing APKs signed with a previous ephemeral CI key require one final reinstall.
-Subsequent main APKs can be upgraded in place as long as the signing key and
-application ID remain unchanged. For local builds with the same certificate, set
-`PHONE_AGENT_DEBUG_KEYSTORE` to the absolute path to the retained keystore.
-
-
 ## Resilient call results (0.5.3)
 
 Realtime saves a bounded in-memory factual checkpoint before responding to a
@@ -536,3 +606,5 @@ style presets migrate; genuinely custom text is preserved. Both transports
 use concise, calm speech with guidance on Ukrainian lexical stress. Live
 requests fewer progress delegations, delays automatic acknowledgements and
 uses a silent context update to suppress waiting phrases where supported.
+
+</details>
