@@ -33,16 +33,14 @@ internal class ComfortSummary(points:List<HeatSample>,smart:Boolean) {
 private fun durationLabel(ms:Long)="${ms/3600000} год ${ms/60000%60} хв"
 private fun decimal(n:Double)=String.format(Locale.US,"%.2f",n).replace('.',',')
 
-@Composable internal fun ComfortStats(heat:HeatStore,state:Floors) {
-    var open by remember { mutableStateOf(false) }
-    OutlinedButton({open=true},Modifier.fillMaxWidth()) { Text("Статистика температури") }
-    if(!open) return
+@Composable internal fun ComfortStats(heat:HeatStore,state:Floors,close:()->Unit) {
     val logs by heat.history.logs.collectAsStateWithLifecycle()
     val enabled by heat.history.enabled.collectAsStateWithLifecycle()
     val type=MaterialTheme.typography
-    AlertDialog(onDismissRequest={open=false},title={Text("Комфорт за 14 днів")},text={
+    AlertDialog(onDismissRequest=close,title={Text("Комфорт за 14 днів")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            if(!enabled) Text("Увімкни самокалібрування в налаштуваннях підлоги.")
+            if(state.zones.isEmpty()) Text("Онови список термостатів.")
+            else if(!enabled) Text("Увімкни самокалібрування в налаштуваннях підлоги.")
             else {
                 Text("Час у межах ±0,2 °C від твоєї цілі. Перегрів рахуємо від першого перевищення цілі.",style=type.bodySmall)
                 for(z in state.zones) {
@@ -80,5 +78,5 @@ private fun decimal(n:Double)=String.format(Locale.US,"%.2f",n).replace('.',',')
                 Text("Погода та цілі могли відрізнятися. Для оцінки економії у гривнях потрібні покази лічильника й тариф. Запити кімнат можуть збігатися в часі.",style=type.bodySmall)
             }
         }
-    },confirmButton={TextButton({open=false}) {Text("Закрити")}})
+    },confirmButton={TextButton(close) {Text("Закрити")}})
 }

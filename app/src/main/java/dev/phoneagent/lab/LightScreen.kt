@@ -3,6 +3,7 @@ package dev.phoneagent.lab
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -141,9 +142,8 @@ import kotlinx.coroutines.*
         if (!ui.busy && pending.isEmpty() && (ui.lamps.none { it.online } || System.currentTimeMillis()-ui.at>10000)) refresh()
     }
     RefreshRooms("Яскравість",ui.at,ui.busy && pending.isEmpty(),!ui.busy && pending.isEmpty(),{ refresh() }) {
-        LightStatsButton(control,ui.lamps)
         if (ui.lamps.isEmpty() && !ui.busy && !ui.problem) Text("Світильників не знайдено")
-        RoomGrid(ui.lamps.sortedBy { it.name }, { roomSurface(it.name,it.canDim()) }) { lamp ->
+        RoomGrid(ui.lamps.sortedBy { it.name }, { MaterialTheme.colorScheme.surface }, padded=false) { lamp ->
             key(lamp.id) {
                 Dimmer(lamp,pending[lamp.id]) { control.dim(lamp.id,it) }
             }
@@ -175,7 +175,7 @@ import kotlinx.coroutines.*
 
 }
 
-@Composable internal fun <T> RoomGrid(items:List<T>, background:@Composable (T)->Color, tileModifier:(T)->Modifier={Modifier}, tile:@Composable (T)->Unit) {
+@Composable internal fun <T> RoomGrid(items:List<T>, background:@Composable (T)->Color, tileModifier:@Composable (T)->Modifier={Modifier}, padded:Boolean=true, tile:@Composable (T)->Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 298.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.35f) 2 else 1
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -183,7 +183,8 @@ import kotlinx.coroutines.*
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     row.forEach { item ->
                         Surface(Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(20.dp),color=background(item),contentColor=MaterialTheme.colorScheme.onSurface) {
-                            Column(tileModifier(item).padding(horizontal=14.dp,vertical=12.dp)) { tile(item) }
+                            val inner=tileModifier(item)
+                            Column(if(padded) inner.padding(horizontal=14.dp,vertical=12.dp) else inner) { tile(item) }
                         }
                     }
                     if (row.size<columns) Spacer(Modifier.weight(1f))
@@ -199,27 +200,31 @@ import kotlinx.coroutines.*
     val type = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
     val accent = roomAccent(lamp.name)
-    RoomName(lamp.name,lamp.canDim())
-    if (lamp.canDim()) {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("${value.roundToInt()}%",style=type.headlineSmall,color=accent)
-            if (pending!=null) CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp)
-        }
-        Slider(value,{ drag=it },Modifier.fillMaxWidth().semantics { contentDescription="Яскравість · ${lamp.name}" },
-            colors=SliderDefaults.colors(thumbColor=accent,activeTrackColor=accent,inactiveTrackColor=accent.copy(alpha=.18f)),valueRange=1f..100f,onValueChangeFinished={
-                drag?.let { send(it.roundToInt()) }
-                drag=null
-            })
-    } else {
-        Box(Modifier.heightIn(min=76.dp),contentAlignment=Alignment.CenterStart) {
-            Text(when {
-                lamp.conflict -> "Вимкнено"
-                lamp.unknown -> "Стан невідомий"
-                !lamp.online -> "Офлайн"
-                !lamp.on -> "Вимкнено"
-                lamp.mode!="white" -> "Обери білий режим у Smart Life"
-                else -> "Яскравість недоступна"
-            },style=type.bodyMedium,color=colors.onSurfaceVariant)
+    // Keep the room colour in sync with the finger, the pending value and the device readback.
+    val tint=roomGradient(lamp.name,lamp.canDim(),value/100f)
+    Column(Modifier.fillMaxSize().background(tint).padding(horizontal=14.dp,vertical=12.dp)) {
+        RoomName(lamp.name,lamp.canDim())
+        if (lamp.canDim()) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("${value.roundToInt()}%",style=type.headlineSmall,color=accent)
+                if (pending!=null) CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp)
+            }
+            Slider(value,{ drag=it },Modifier.fillMaxWidth().semantics { contentDescription="Яскравість · ${lamp.name}" },
+                colors=SliderDefaults.colors(thumbColor=accent,activeTrackColor=accent,inactiveTrackColor=accent.copy(alpha=.18f)),valueRange=1f..100f,onValueChangeFinished={
+                    drag?.let { send(it.roundToInt()) }
+                    drag=null
+                })
+        } else {
+            Box(Modifier.heightIn(min=76.dp),contentAlignment=Alignment.CenterStart) {
+                Text(when {
+                    lamp.conflict -> "Вимкнено"
+                    lamp.unknown -> "Стан невідомий"
+                    !lamp.online -> "Офлайн"
+                    !lamp.on -> "Вимкнено"
+                    lamp.mode!="white" -> "Обери білий режим у Smart Life"
+                    else -> "Яскравість недоступна"
+                },style=type.bodyMedium,color=colors.onSurfaceVariant)
+            }
         }
     }
 }
@@ -250,5 +255,44 @@ import kotlinx.coroutines.*
         Box(Modifier.size(10.dp).background(if(active) roomAccent(name) else Color.Gray, RoundedCornerShape(5.dp)))
         Text(name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,
             color=if(active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable internal fun roomGradient(name:String,active:Boolean,intensity:Float=1f):Brush {
+    val colors=MaterialTheme.colorScheme
+    val amount=intensity.coerceIn(0f,1f)
+    val neutral=colors.surfaceContainerHigh
+    if(!active) return Brush.linearGradient(listOf(neutral,colors.surfaceContainer))
+    val accent=roomAccent(name)
+    val shade=lerp(neutral,colors.surface,amount)
+    // The saturated end sits away from the room title and the reading.
+    val start=accent.copy(alpha=.025f+.07f*amount).compositeOver(shade)
+    val end=accent.copy(alpha=.055f+.27f*amount).compositeOver(shade)
+    return Brush.linearGradient(listOf(start,end))
+}
+
+@Composable internal fun HomeModeSelector(
+    first:String,second:String,secondSelected:Boolean,
+    firstEnabled:Boolean,secondEnabled:Boolean,select:(Boolean)->Unit
+) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().background(colors.surfaceVariant,RoundedCornerShape(16.dp)).padding(4.dp)
+        .selectableGroup().height(IntrinsicSize.Min)) {
+        listOf(first,second).forEachIndexed { index,label ->
+            val chosen=secondSelected==(index==1)
+            val enabled=if(index==0) firstEnabled else secondEnabled
+            Surface(onClick={ select(index==1) },enabled=enabled,shape=RoundedCornerShape(13.dp),
+                color=if(chosen) colors.primary else colors.surfaceVariant,
+                contentColor=when {
+                    chosen -> colors.onPrimary
+                    enabled -> colors.onSurfaceVariant
+                    else -> colors.onSurfaceVariant.copy(alpha=.45f)
+                },
+                modifier=Modifier.weight(1f).fillMaxHeight().semantics { selected=chosen }) {
+                Box(Modifier.heightIn(min=48.dp).padding(horizontal=4.dp),contentAlignment=Alignment.Center) {
+                    Text(label,style=MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 }

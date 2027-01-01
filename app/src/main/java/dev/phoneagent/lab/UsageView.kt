@@ -31,10 +31,7 @@ private fun stamp(seconds:Long)=Instant.ofEpochSecond(seconds).atZone(homeZone).
     }
 }
 
-@Composable internal fun LightStatsButton(control:LightControl,lamps:List<Lamp>) {
-    var open by remember { mutableStateOf(false) }
-    OutlinedButton({open=true},Modifier.fillMaxWidth()) { Text("Статистика світла") }
-    if(!open) return
+@Composable internal fun LightStatsDialog(control:LightControl,lamps:List<Lamp>,close:()->Unit) {
     val traces by control.usage.traces.collectAsStateWithLifecycle()
     val enabled by control.usage.enabled.collectAsStateWithLifecycle()
     val owner=LocalLifecycleOwner.current
@@ -59,7 +56,7 @@ private fun stamp(seconds:Long)=Instant.ofEpochSecond(seconds).atZone(homeZone).
     }
     var days by remember { mutableIntStateOf(7) }
     val type=MaterialTheme.typography
-    AlertDialog(onDismissRequest={open=false},title={Text("Освітлення")},text={
+    AlertDialog(onDismissRequest=close,title={Text("Освітлення")},text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Periods(days) { days=it }
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -96,13 +93,10 @@ private fun stamp(seconds:Long)=Instant.ofEpochSecond(seconds).atZone(homeZone).
                 Text("У фоні перевіряємо приблизно кожні 15 хв, тут — щохвилини. Час до першого виміру невідомий. Переходи між увімкненим станом і офлайном оцінюємо за серединою інтервалу до 30 хв. Короткі ввімкнення можна пропустити.",style=type.bodySmall)
             }
         }
-    },confirmButton={TextButton({open=false}) { Text("Закрити") }})
+    },confirmButton={TextButton(close) { Text("Закрити") }})
 }
 
-@Composable internal fun RobotStatsButton(rock:RockControl,available:Boolean) {
-    var open by remember { mutableStateOf(false) }
-    OutlinedButton({open=true},Modifier.fillMaxWidth()) { Text("Статистика прибирань") }
-    if(!open) return
+@Composable internal fun RobotStatsDialog(rock:RockControl,available:Boolean,close:()->Unit) {
     val history by rock.records.data.collectAsStateWithLifecycle()
     var days by remember { mutableIntStateOf(30) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -119,7 +113,7 @@ private fun stamp(seconds:Long)=Instant.ofEpochSecond(seconds).atZone(homeZone).
         finally { busy=false }
     }
     val type=MaterialTheme.typography
-    AlertDialog(onDismissRequest={open=false},title={Text("Прибирання")},text={
+    AlertDialog(onDismissRequest=close,title={Text("Прибирання")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(!available) Text("Оновлення доступне після завершення команди чи нагляду за миттям.")
@@ -151,5 +145,5 @@ private fun stamp(seconds:Long)=Instant.ofEpochSecond(seconds).atZone(homeZone).
             Text("За період враховано лише доступні записи. Робот може не зберігати давні прибирання. Відкривай статистику для поповнення архіву.",style=type.bodySmall)
         }
     },dismissButton={TextButton({refresh++},enabled=available && !busy) { Text(if(history.missing>0) "Довантажити" else "Оновити") }},
-        confirmButton={TextButton({open=false}) { Text("Закрити") }})
+        confirmButton={TextButton(close) { Text("Закрити") }})
 }

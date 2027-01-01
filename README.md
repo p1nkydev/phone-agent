@@ -1,4 +1,4 @@
-# Personal Agent 0.18.0
+# Personal Agent 0.19.0
 
 Personal Agent is an Android app with a Ukrainian interface for home controls,
 monthly utility bills and voice-assisted SIM calls. Set up each feature separately.
@@ -13,6 +13,11 @@ Only voice calls require an OpenAI API key and Android Wireless debugging.
 Signed builds from `main` can update an existing installation with the same
 application ID and certificate. Pull request builds run tests without publishing an APK.
 
+Use the chart icon in the **Дім** header for the current tab’s statistics.
+It opens cleaning history, light usage, heating comfort or a six-month
+bill summary ending in the selected month. The adjacent action opens
+settings or adds a service on the bills tab.
+
 ## Дім · Smart Life
 
 In Smart Life, go to **Профіль → Налаштування → Обліковий запис і безпека**
@@ -23,7 +28,7 @@ Personal Agent stores the session on the phone.
 
 ### Lighting
 
-Control power and brightness by room and review usage history. If a wall switch
+Adjust the brightness by room. The card tint follows the slider as you drag. If a wall switch
 cuts power, turn it back on and refresh the device list. If commands fail on
 Wi-Fi, try **Smart Life через мобільну мережу**. This uses mobile data for
 Tuya requests even while Wi-Fi is connected. Refresh after an unconfirmed
@@ -66,7 +71,7 @@ both the evening change and morning restoration.
 
 In heating settings, **Провітрювання** works independently of the schedule. Its switch
 appears only when Smart Life reports a Boolean `window_check` value and
-allows writes. Changes apply immediately. The thermostat determines how it
+allows writes. The app checks the device report after a change and shows any unconfirmed state. The thermostat determines how it
 detects ventilation and responds. If the switch is absent, the app does not
 simulate detection from temperature readings.
 
