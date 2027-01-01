@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
     }
     val batch by control.applying.collectAsStateWithLifecycle()
     RefreshRooms("Тепла підлога",state.at,state.busy && saving==null && !batch,!state.busy && saving==null,{refresh()}) {
+        NightPanel(control,state)
         HeatPanel(control,state,saving==null)
         if (!state.failed && state.message.isNotBlank()) Text(state.message,color=MaterialTheme.colorScheme.primary,modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
         if (state.failed) {
@@ -203,4 +204,62 @@ import androidx.compose.ui.text.font.FontWeight
         text={Text("Статистику та оцінки часу реакції буде скинуто для всіх кімнат. Температури та сценарії збережуться.")},
         confirmButton={TextButton({val on=!disable;confirm=false;scope.launch(Dispatchers.IO) { history.reset(on) }}) {Text("Очистити")}},
         dismissButton={TextButton({confirm=false}) {Text("Назад")}})
+}
+
+@Composable private fun NightPanel(control:LightControl,state:Floors) {
+    val nights=control.nights
+    val saved by nights.config.collectAsStateWithLifecycle()
+    val status by nights.status.collectAsStateWithLifecycle()
+    var draft by remember(saved) { mutableStateOf(saved) }
+    var open by remember { mutableStateOf(false) }
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val scope=rememberCoroutineScope()
+    fun time(m:Int)="%02d:%02d".format(m/60,m%60)
+    fun pick(m:Int,apply:(Int)->Unit) {
+        android.app.TimePickerDialog(context,{ _,h,min -> apply(h*60+min) },m/60,m%60,true).show()
+    }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick={ open=!open }) {
+                Text("Ніч і провітрювання · "+if(open) "згорнути" else "налаштувати")
+            }
+            Text(if(saved.enabled) "${time(saved.start)} – ${time(saved.end)} · −${saved.drop} °C · кімнат ${saved.rooms.size}" else "Нічний розклад вимкнено")
+            if(status.isNotBlank()) Text(status,style=MaterialTheme.typography.bodySmall)
+            if(open) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("Щодня за київським часом",Modifier.weight(1f))
+                    Switch(draft.enabled,{ draft=draft.copy(enabled=it) })
+                }
+                Row {
+                    TextButton({ pick(draft.start) { draft=draft.copy(start=it) } }) { Text("З ${time(draft.start)}") }
+                    TextButton({ pick(draft.end) { draft=draft.copy(end=it) } }) { Text("До ${time(draft.end)}") }
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    TextButton({ draft=draft.copy(drop=draft.drop-1) },enabled=draft.drop>1) { Text("−") }
+                    Text("Знизити на ${draft.drop} °C")
+                    TextButton({ draft=draft.copy(drop=draft.drop+1) },enabled=draft.drop<5) { Text("+") }
+                }
+                state.zones.forEach { z ->
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(z.id in draft.rooms,{ yes ->
+                            draft=draft.copy(rooms=if(yes) draft.rooms+z.id else draft.rooms-z.id)
+                        })
+                        Text(z.name)
+                    }
+                }
+                Text("Android перевіряє розклад приблизно кожні 15 хв. Потрібен інтернет. Після завершення або вимкнення повернемо попередні цілі, якщо ти їх не змінив.",style=MaterialTheme.typography.bodySmall)
+                Button({ nights.save(draft) },enabled=draft!=saved && (!draft.enabled || draft.rooms.isNotEmpty() && draft.start!=draft.end)) { Text("Зберегти розклад") }
+                HorizontalDivider()
+                Text("Детектор відкритого вікна",style=MaterialTheme.typography.titleMedium)
+                Text("Реакцію на провітрювання визначає термостат. Зміни застосовуються одразу.",style=MaterialTheme.typography.bodySmall)
+                if(state.zones.none { it.window!=null }) Text("Smart Life не показує доступних детекторів")
+                state.zones.filter { it.window!=null }.forEach { z ->
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(z.name,Modifier.weight(1f))
+                        Switch(z.window==true,{ scope.launch(Dispatchers.IO) { control.changeWindow(z) } },enabled=z.online && !state.busy)
+                    }
+                }
+            }
+        }
+    }
 }

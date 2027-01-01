@@ -9,7 +9,7 @@ internal data class TempRange(val factor:Int,val min:Int,val max:Int,val step:In
 }
 
 internal data class HeatingZone(val id:String,val name:String,val online:Boolean,val current:Double?,
-    val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String,val humidity:Double?=null,val heating:Boolean?=null) {
+    val target:Int?,val range:TempRange?,val reason:String,val diagnostic:String,val humidity:Double?=null,val heating:Boolean?=null,val window:Boolean?=null) {
     fun allows(raw:Int) = online && reason.isEmpty() && range!=null && range.valid(raw)
     fun adjust(from:Int,direction:Int):Int? {
         val step=range?.step ?: return null
@@ -111,5 +111,15 @@ internal fun parseZone(id:String,name:String,category:String,online:Boolean,
     }
     val viewRange=if(reason.isEmpty()) range else targetSpec?.range() ?: range
     return HeatingZone(id,name,online,current,target?.takeIf { viewRange?.valid(it)==true },viewRange,reason,info,
-        if(online) relativeHumidity(values,spec) else null,relayState(values))
+        if(online) relativeHumidity(values,spec) else null,relayState(values),windowSetting(spec,values["window_check"]))
+}
+
+internal fun windowSetting(spec:JSONObject,value:Any?):Boolean? {
+    val list=spec.optJSONArray("functions") ?: return null
+    return (value as? Boolean)?.takeIf {
+        (0 until list.length()).any { i ->
+            val f=list.optJSONObject(i)
+            f?.optString("code")=="window_check" && f.optString("type").equals("Boolean",true)
+        }
+    }
 }
