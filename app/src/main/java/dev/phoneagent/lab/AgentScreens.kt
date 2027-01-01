@@ -53,7 +53,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val prefs = remember { activity.getSharedPreferences("navigation",0) }
     val pager=rememberPagerState(initialPage=prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0).coerceIn(0,3)) { 4 }
     val pagerScope=rememberCoroutineScope()
-    val sections=listOf("Прибирання","Світло","Підлога","Оплата")
+    val sections=listOf("Прибирання","Світло","Підлога","Рахунки")
     val destinations=listOf(Page.VACUUM_SETTINGS,Page.LIGHT_SETTINGS,Page.FLOOR_SETTINGS)
     LaunchedEffect(pager.settledPage) { prefs.edit().putInt("house_tab",pager.settledPage).apply() }
     var page by rememberSaveable { mutableStateOf(if(activity.intent.getBooleanExtra("home",false) || prefs.getBoolean("house",false)) Page.HOUSE else Page.HOME) }
