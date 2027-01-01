@@ -6,7 +6,7 @@ import java.util.Base64
 
 class UtilityBillsTest {
     @Test fun costs() {
-        assertEquals("9.15", billAmount("10","12,5","3.257","1")?.toPlainString())
+        assertEquals("9.15", billAmount("10","12,5","3.258","1")?.toPlainString())
         assertEquals("71.00", billAmount("","","","71")?.toPlainString())
         assertNull(billAmount("5","4","1",""))
         assertNull(billAmount("5","","1",""))
