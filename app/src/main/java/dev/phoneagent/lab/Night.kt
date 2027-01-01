@@ -7,10 +7,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import org.koin.android.ext.android.get
 import java.time.*
+import kotlin.math.roundToInt
 import java.util.concurrent.TimeUnit
 
 internal data class Night(val enabled:Boolean=false,val start:Int=1320,val end:Int=420,
-    val drop:Int=1,val rooms:Set<String> = emptySet()) {
+    val drop:Int=1,val rooms:Set<String> = emptySet(),val adaptive:Boolean=true) {
+    fun target(base:Int,r:TempRange)=maxOf(r.min,base-(drop*r.factor.toDouble()/r.step).roundToInt()*r.step)
     fun cycle(time:LocalDateTime):String? {
         val m=time.hour*60+time.minute
         if(!enabled || start==end || (m-start+1440)%1440 >= (end-start+1440)%1440) return null
@@ -21,13 +23,24 @@ internal data class Night(val enabled:Boolean=false,val start:Int=1320,val end:I
 internal class Nights(private val context:Context) {
     private val p=context.getSharedPreferences("floor_nights",0)
     val config=MutableStateFlow(Night(p.getBoolean("on",false),p.getInt("start",1320),
-        p.getInt("end",420),p.getInt("drop",1),p.getStringSet("rooms",emptySet())!!.toSet()))
+        p.getInt("end",420),p.getInt("drop",1),p.getStringSet("rooms",emptySet())!!.toSet(),p.getBoolean("adaptive",true)))
+    val away=MutableStateFlow(p.getStringSet("away",emptySet())!!.toSet())
+    fun presence(scene:Scene,changes:List<HeatChange>) {
+        val edit=p.edit()
+        val ids=changes.map { it.zone.id }
+        val next=if(scene==Scene.AWAY) away.value+ids else away.value-ids.toSet()
+        ids.forEach { edit.remove("held.$it").remove("skip.$it") }
+        edit.putStringSet("away",next).apply()
+        away.value=next
+        if(config.value.enabled) save(config.value)
+    }
     val status=MutableStateFlow(p.getString("status","").orEmpty())
     fun report(s:String) { status.value=s; p.edit().putString("status",s).apply() }
     fun pending()=p.all.keys.any { it.startsWith("held.") }
     fun held(id:String)=p.contains("held.$id")
     fun clear() {
         p.edit().clear().apply()
+        away.value=emptySet()
         config.value=Night()
         status.value=""
         WorkManager.getInstance(context).cancelUniqueWork("night-floor")
@@ -38,7 +51,7 @@ internal class Nights(private val context:Context) {
     @Synchronized fun save(n:Night) {
         require(!n.enabled || (n.start!=n.end && n.rooms.isNotEmpty() && n.drop in 1..5))
         p.edit().putBoolean("on",n.enabled).putInt("start",n.start).putInt("end",n.end)
-            .putInt("drop",n.drop).putStringSet("rooms",n.rooms).apply()
+            .putBoolean("adaptive",n.adaptive).putInt("drop",n.drop).putStringSet("rooms",n.rooms).apply()
         config.value=n
         val w=WorkManager.getInstance(context)
         val c=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -46,10 +59,14 @@ internal class Nights(private val context:Context) {
             PeriodicWorkRequestBuilder<NightWorker>(15,TimeUnit.MINUTES).setConstraints(c).build())
         report("Очікуємо перевірки Smart Life")
     }
-    fun reconcile(zones:List<HeatingZone>,write:(HeatingZone,Int)->Unit) {
+    fun original(z:HeatingZone):Int? {
+        val old=p.getString("held.${z.id}",null)?.let { JSONObject(it) }
+        return if(old!=null && old.getInt("last")==z.target) old.getInt("base") else z.target
+    }
+    fun reconcile(heat:HeatStore,zones:List<HeatingZone>,write:(HeatingZone,Int)->Unit) {
         val n=config.value
-        val cycle=n.cycle(LocalDateTime.now(ZoneId.of("Europe/Kyiv")))
-        val selected=if(cycle!=null) n.rooms else emptySet()
+        val now=LocalDateTime.now(ZoneId.of("Europe/Kyiv"))
+        val selected=if(n.enabled) n.rooms-away.value else emptySet()
         val ids=selected+p.all.keys.filter { it.startsWith("held.") }.map { it.removePrefix("held.") }
         val missed=mutableListOf<String>()
         for(id in ids) {
@@ -62,29 +79,35 @@ internal class Nights(private val context:Context) {
             val old=p.getString(key,null)?.let { JSONObject(it) }
             if(old!=null && (old.getString("name")!=z.name || old.getString("range")!=z.range.toString() ||
                 z.target!=old.getInt("last"))) {
-                p.edit().remove(key).putString("skip.$id",cycle).apply()
+                p.edit().remove(key).putString("skip.$id",old.optString("cycle",n.cycle(now))).apply()
                 continue
             }
             val base=old?.getInt("base")?:z.target
-            if(id in selected) {
+            val plan=heat.nightTiming(n,z,base,System.currentTimeMillis())
+            val cycle=plan.cycle(n,now)
+            if(id in selected && cycle!=null) {
                 if(p.getString("skip.$id",null)==cycle) continue
-                val target=maxOf(z.range.min,base-n.drop*z.range.factor)
+                val target=n.target(base,z.range)
                 if(!z.allows(target)) { missed.add(z.name); continue }
                 if(target==z.target) continue
                 val record=JSONObject().put("name",z.name).put("range",z.range.toString())
-                    .put("base",base).put("last",target)
+                    .put("base",base).put("last",target).put("cycle",cycle)
                 check(p.edit().putString(key,record.toString()).commit())
                 write(z,target)
             } else {
                 if(z.target!=base) write(z,base)
-                p.edit().remove(key).apply()
+                val edit=p.edit().remove(key)
+                if(old!=null && id in selected && n.adaptive && n.cycle(now)!=null)
+                    edit.putString("skip.$id",n.cycle(now))
+                edit.apply()
             }
         }
         report(when {
             missed.isNotEmpty() -> "Недоступно · "+missed.joinToString()
             pending() -> "Діє нічне зниження"
             !n.enabled -> "Вимкнено"
-            cycle!=null -> "Ніч · без додаткових змін"
+            selected.isEmpty() && away.value.isNotEmpty() -> "Розклад на паузі"
+            n.cycle(now)!=null -> "Ніч · без додаткових змін"
             else -> "Денний режим"
         })
     }
@@ -93,6 +116,9 @@ internal class Nights(private val context:Context) {
 class NightWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
     override suspend fun doWork():Result=withContext(Dispatchers.IO) {
         val control=(applicationContext as android.app.Application).get<LightControl>()
+        val cfg=control.nights.config.value
+        if(cfg.enabled && cfg.adaptive && control.heat.weather.value?.fresh(System.currentTimeMillis())!=true)
+            control.heat.fetch()
         control.nightTick()
         Result.success()
     }

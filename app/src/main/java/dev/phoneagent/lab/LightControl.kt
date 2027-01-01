@@ -222,8 +222,15 @@ internal class LightControl(context:Context) {
             heat.report("Онови прогноз перед запуском")
             return
         }
+        val home=changes.associate { it.zone.id to (heat.goals.value[it.zone.id]?.base ?: nights.original(it.zone)) }
         heat.stop()
         dispatch(scene,changes,auto,false)
+        if(!floors.value.failed && scene in listOf(Scene.AWAY,Scene.HOME)) {
+            if(scene==Scene.AWAY) changes.forEach { change ->
+                home[change.zone.id]?.let { heat.saveBase(change.copy(base=it),Scene.HOME) }
+            }
+            nights.presence(scene,changes)
+        }
     }
     private fun comfort(z:HeatingZone,base:Int,forecast:Outlook?):HeatChange =
         HeatChange(z,base,suggest(z,Scene.SMART,base,heat.climate(z.id),heat.supply.value,forecast,System.currentTimeMillis()))
@@ -247,17 +254,29 @@ internal class LightControl(context:Context) {
         heat.stop(if(skipped>0) "Не всі цілі відновлено. Перевір недоступні або змінені кімнати." else "")
         if(restore.isNotEmpty()) dispatch(Scene.HOME,restore,false,true)
     }
-    @Synchronized fun changeWindow(zone:HeatingZone) {
-        if(!vault.paired) return
-        floors.value=floors.value.copy(busy=true)
-        floors.value=try { routed { Sharing.window(Sharing.session(vault),zone) } }
-        catch(e:Exception) { floors.value.copy(busy=false,failed=true,message=lightFailure(e)) }
+    val windowBusy=MutableStateFlow<String?>(null)
+    val windowError=MutableStateFlow<Pair<String,String>?>(null)
+    fun changeWindow(zone:HeatingZone) {
+        if(!windowBusy.compareAndSet(null,zone.id)) return
+        windowError.value=null
+        try {
+            synchronized(this) {
+                if(!vault.paired) return
+                val value=routed { Sharing.window(Sharing.session(vault),zone) }
+                floors.value=floors.value.copy(zones=floors.value.zones.map {
+                    if(it.id==zone.id) it.copy(window=value) else it
+                })
+            }
+        } catch(e:Exception) { windowError.value=zone.id to lightFailure(e) }
+        finally { windowBusy.value=null }
     }
     @Synchronized fun nightTick() {
         val n=nights.config.value
         if(!vault.paired) return
-        if(!nights.pending() && n.cycle(java.time.LocalDateTime.now(java.time.ZoneId.of("Europe/Kyiv")))==null) {
-            nights.reconcile(emptyList()) { _,_ -> }
+        val now=java.time.LocalDateTime.now(java.time.ZoneId.of("Europe/Kyiv"))
+        val preparing=n.adaptive && (1..16).any { n.cycle(now.plusMinutes(it*15L))!=null }
+        if(!nights.pending() && !preparing && n.cycle(now)==null) {
+            nights.reconcile(heat,emptyList()) { _,_ -> }
             nights.stopIfIdle()
             return
         }
@@ -266,7 +285,7 @@ internal class LightControl(context:Context) {
                 val s=Sharing.session(vault)
                 val snapshot=Sharing.floors(s,null,null)
                 floors.value=snapshot
-                nights.reconcile(snapshot.zones) { zone,raw ->
+                nights.reconcile(heat,snapshot.zones) { zone,raw ->
                     val after=Sharing.floors(s,zone,raw)
                     floors.value=after
                     check(!after.failed && after.zones.any { it.id==zone.id && it.target==raw })
