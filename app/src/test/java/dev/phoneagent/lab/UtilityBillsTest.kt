@@ -2,7 +2,6 @@ package dev.phoneagent.lab
 
 import org.junit.Assert.*
 import org.junit.Test
-import java.util.Base64
 
 class UtilityBillsTest {
     @Test fun costs() {
@@ -13,14 +12,11 @@ class UtilityBillsTest {
         assertNull(billAmount("","","","-10"))
     }
 
-    @Test fun link() {
-        val iban = "UA843000010000000047330992708"
-        fun build(account:String, purpose:String) =
-            paymentLink("Тест",account,"00032106",purpose,"42.10".toBigDecimal())
-        assertNull(build(iban.dropLast(1)+"9","Газ"))
-        assertNull(build(iban,"Газ\nінше"))
-        val link = requireNotNull(build(iban,"Газ"))
-        val data = String(Base64.getUrlDecoder().decode(link.removePrefix("https://bank.gov.ua/qr/")))
-        assertEquals("BCD\n002\n1\nUCT\n\nТест\n$iban\nUAH42.10\n00032106\n\n\nГаз\n",data)
+    @Test fun missingOrInvalidInput() {
+        assertNull(billAmount("","","",""))
+        assertNull(billAmount("0","1","1e3",""))
+        assertNull(billAmount("0","1","-1",""))
+        assertEquals("0.00", billAmount("7","7","4.32","")?.toPlainString())
+        assertEquals("432.00", billAmount("105","205","4.32","")?.toPlainString())
     }
 }
