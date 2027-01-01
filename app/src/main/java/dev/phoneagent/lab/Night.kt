@@ -79,12 +79,15 @@ internal class Nights(private val context:Context) {
             val old=p.getString(key,null)?.let { JSONObject(it) }
             if(old!=null && (old.getString("name")!=z.name || old.getString("range")!=z.range.toString() ||
                 z.target!=old.getInt("last"))) {
-                p.edit().remove(key).putString("skip.$id",old.optString("cycle",n.cycle(now))).apply()
+                p.edit().remove(key).putString("skip.$id",old.optString("cycle",n.cycle(now).orEmpty())).apply()
                 continue
             }
             val base=old?.getInt("base")?:z.target
             val plan=heat.nightTiming(n,z,base,System.currentTimeMillis())
-            val cycle=plan.cycle(n,now)
+            // Keep the start stable once cooling has begun, even as the forecast changes.
+            val sameSchedule=old!=null && old.optInt("bed",-1)==n.start && old.optInt("wake",-1)==n.end
+            val activePlan=if(n.adaptive && sameSchedule) plan.copy(cool=old!!.optInt("cool",plan.cool)) else plan
+            val cycle=activePlan.cycle(n,now)
             if(id in selected && cycle!=null) {
                 if(p.getString("skip.$id",null)==cycle) continue
                 val target=n.target(base,z.range)
@@ -92,6 +95,7 @@ internal class Nights(private val context:Context) {
                 if(target==z.target) continue
                 val record=JSONObject().put("name",z.name).put("range",z.range.toString())
                     .put("base",base).put("last",target).put("cycle",cycle)
+                    .put("cool",activePlan.cool).put("bed",n.start).put("wake",n.end)
                 check(p.edit().putString(key,record.toString()).commit())
                 write(z,target)
             } else {

@@ -276,7 +276,7 @@ internal class LightControl(context:Context) {
         val now=java.time.LocalDateTime.now(java.time.ZoneId.of("Europe/Kyiv"))
         val preparing=n.adaptive && (1..16).any { n.cycle(now.plusMinutes(it*15L))!=null }
         if(!nights.pending() && !preparing && n.cycle(now)==null) {
-            nights.reconcile(heat,emptyList()) { _,_ -> }
+            nights.report(if(n.enabled) "Денний режим" else "Вимкнено")
             nights.stopIfIdle()
             return
         }

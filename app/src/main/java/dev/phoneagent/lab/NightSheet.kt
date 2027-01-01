@@ -42,7 +42,7 @@ private fun clock(m:Int)="%02d:%02d".format(m/60,m%60)
                 Text(when {
                     paused -> "На паузі до повернення"
                     !saved.enabled -> "Налаштувати час і температуру"
-                    else -> "Щодня · "+if(saved.adaptive) "З урахуванням інерції" else "За часом"
+                    else -> if(saved.adaptive) "Щодня з урахуванням інерції" else "Щодня за часом"
                 },style=type.bodySmall)
                 if(status.isNotBlank() && (status.contains("·") || status.startsWith("Діє")))
                     Text(status,style=type.bodySmall)
@@ -117,6 +117,7 @@ private fun clock(m:Int)="%02d:%02d".format(m/60,m%60)
                             }
                             if(selected && base!=null && z.range!=null)
                                 Text(degreesLabel(z.range.degrees(draft.target(base,z.range))),style=type.titleMedium)
+                            Spacer(Modifier.width(10.dp))
                             Checkbox(selected,null)
                         }
                     }

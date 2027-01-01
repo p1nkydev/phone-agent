@@ -115,7 +115,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     }
                 }
             }
-            Text(if(away.isNotEmpty()) "Прогноз призупинено до повернення." else if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "За прогнозом · підключити всі доступні кімнати з поточними цілями.",style=type.bodySmall)
+            Text(if(away.isNotEmpty()) "Прогноз призупинено до повернення." else if(auto!=null) "Цілі змінюй на картках. Прогноз коригує нагрів до ±0,5 °C." else "Температуру можна змінювати в кожній кімнаті.",style=type.bodySmall)
             ComfortStats(heat,state)
             if(notice.isNotBlank()) Text(notice,style=type.bodySmall)
             NightSummary(control,state)
@@ -126,7 +126,7 @@ private fun String.number()=replace(',','.').toDoubleOrNull()
                     Icon(if(away.isEmpty()) Icons.Default.Home else Icons.Default.Place,null)
                     Column(Modifier.weight(1f)) {
                         Text(if(away.isEmpty()) "Вдома" else "Поза домом",style=type.titleMedium)
-                        Text(if(away.isEmpty()) "Звичайний режим" else "Кімнат на паузі · ${away.size}",style=type.bodySmall)
+                        Text(if(away.isEmpty()) "Поза домом −2 °C" else "Кімнат на паузі · ${away.size}",style=type.bodySmall)
                     }
                     Text(if(away.isEmpty()) "Я йду" else "Я вдома",style=type.labelLarge)
                     Icon(Icons.Default.KeyboardArrowRight,null)
