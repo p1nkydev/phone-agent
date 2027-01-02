@@ -5,7 +5,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import org.koin.android.ext.android.get
 import kotlinx.coroutines.*
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,10 +22,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,15 +40,9 @@ import dev.phoneagent.domain.*
 import dev.phoneagent.shellruntime.ShellRuntime
 import java.text.DateFormat
 import java.util.Date
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
-
-private enum class Page(val title: String) {
-    HOME("Дзвінки"), HOUSE("Дім"), SETTINGS("Налаштування"), CONNECT("Підключення"),
-    FLOOR_SETTINGS("Тепла підлога"), VACUUM_SETTINGS("Roborock"), LIGHT_SETTINGS("Smart Life"), PHONE("Доступ до телефону"), ASSISTANT("Асистент"), DIAGNOSTICS("Діагностика"), HISTORY("Історія")
-}
 
 @Composable
 fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
@@ -54,49 +50,64 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val receiver by BridgeRuntime.state.collectAsStateWithLifecycle()
     val shell by ShellRuntime.state.collectAsStateWithLifecycle()
     val rock = remember { activity.get<RockControl>() }
-    val tabs = listOf(Page.HOME,Page.HOUSE,Page.SETTINGS)
-    val prefs = remember { activity.getSharedPreferences("navigation",0) }
-    val pager=rememberPagerState(initialPage=prefs.getInt("house_tab",if(prefs.getBoolean("lights",false)) 1 else 0).coerceIn(0,3)) { 4 }
+    val prefs = remember { activity.getSharedPreferences("navigation", 0) }
+    val pager = rememberPagerState(initialPage = prefs.getInt("house_tab",
+        if (prefs.getBoolean("lights", false)) 1 else 0).coerceIn(0, 3)) { 4 }
     var statsTab by rememberSaveable { mutableIntStateOf(-1) }
     var addingBill by rememberSaveable { mutableStateOf(false) }
-    val pagerScope=rememberCoroutineScope()
-    val sections=listOf("Прибирання","Світло","Підлога","Рахунки")
-    val destinations=listOf(Page.VACUUM_SETTINGS,Page.LIGHT_SETTINGS,Page.FLOOR_SETTINGS)
-    LaunchedEffect(pager.settledPage) { prefs.edit().putInt("house_tab",pager.settledPage).apply() }
-    var page by rememberSaveable { mutableStateOf(if(activity.intent.getBooleanExtra("home",false) || prefs.getBoolean("house",false)) Page.HOUSE else Page.HOME) }
+    var stack by rememberSaveable(stateSaver = listSaver<List<AgentRoute>, String>(
+        save = { AgentNavigation.save(it) }, restore = { AgentNavigation.restore(it) },
+    )) {
+        mutableStateOf(AgentNavigation.initial(
+            prefs.getString("root_tab", null), prefs.getBoolean("house", false),
+            activity.intent.getBooleanExtra("home", false),
+        ))
+    }
+    val route = stack.last()
+    val page = route.page
+    val pageStateHolder = rememberSaveableStateHolder()
+    fun replaceStack(next: List<AgentRoute>) {
+        // Keep root-tab state, but discard abandoned details/temporary screens so saved form
+        // state cannot grow indefinitely or resurrect after navigating back.
+        stack.filter { old -> !old.isTopLevel && next.none { it.stateKey == old.stateKey } }
+            .forEach { pageStateHolder.removeState(it.stateKey) }
+        stack = next
+    }
+    fun navigateRoute(next: AgentRoute) = replaceStack(AgentNavigation.navigate(stack, next))
+    fun navigate(next: AgentPage) = navigateRoute(AgentRoute(next))
+    val goBack: () -> Unit = { replaceStack(AgentNavigation.back(stack)) }
+    LaunchedEffect(pager.settledPage) {
+        prefs.edit().putInt("house_tab", pager.settledPage).apply()
+    }
     val openRobot by activity.openRobot.collectAsStateWithLifecycle()
     LaunchedEffect(openRobot) {
-        if(openRobot) {
-            page=Page.HOUSE
+        if (openRobot) {
+            navigate(AgentPage.HOUSE)
             pager.scrollToPage(0)
-            activity.openRobot.value=false
+            activity.openRobot.value = false
         }
     }
-    LaunchedEffect(page) {
-        if(page==Page.HOME || page==Page.HOUSE) prefs.edit().putBoolean("house",page==Page.HOUSE).apply()
+    val root = stack.first().page
+    LaunchedEffect(root) {
+        prefs.edit().putString("root_tab", root.name).putBoolean("house", root == AgentPage.HOUSE).apply()
     }
-    var returnPage by rememberSaveable { mutableStateOf(Page.HOME) }
-    fun navigate(next: Page) {
-        if (page != next) {
-            returnPage = page
-            page = next
+    LaunchedEffect(route.stateKey) {
+        if (route != AgentRoute(AgentPage.HOUSE)) {
+            statsTab = -1
+            addingBill = false
         }
-    }
-    val goBack = {
-        page = if (page == Page.SETTINGS) Page.HOME else returnPage
-        returnPage = if(page in listOf(Page.LIGHT_SETTINGS,Page.VACUUM_SETTINGS,Page.FLOOR_SETTINGS)) Page.SETTINGS else Page.HOME
     }
     val blocked = receiver.running || setup.testing || setup.saving || !setup.loaded
     val ready = setup.paired && setup.hasKey && !setup.assistantUnavailable && shell.running
     val canConnect = setup.paired && setup.hasKey && !setup.assistantUnavailable && (shell.paired || shell.running)
     var confirm by remember { mutableStateOf(false) }
     var launchingPhone by remember { mutableStateOf(false) }
-    BackHandler(page != Page.HOME) { if (!setup.saving) goBack() }
+    BackHandler(AgentNavigation.canGoBack(stack)) { if (!setup.saving) goBack() }
     LaunchedEffect(setup.completedChange, page) {
         val completed = setup.completedChange ?: return@LaunchedEffect
         when {
-            page == Page.ASSISTANT && completed == SettingsChange.ASSISTANT -> goBack()
-            page == Page.CONNECT && completed in setOf(SettingsChange.API_KEY, SettingsChange.PAIRING) -> {
+            page == AgentPage.ASSISTANT && completed == SettingsChange.ASSISTANT -> goBack()
+            page == AgentPage.CONNECT && completed in setOf(SettingsChange.API_KEY, SettingsChange.PAIRING) -> {
                 if (!(setup.paired && setup.hasKey) && !setup.completedChangeWasReplacement)
                     return@LaunchedEffect // The connection screen remains open and consumes this result.
                 goBack()
@@ -108,57 +119,45 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         val palette=MaterialTheme.colorScheme
         val highlight=when(page) {
-            Page.HOME,Page.PHONE,Page.HISTORY -> palette.primaryContainer
-            Page.ASSISTANT,Page.CONNECT,Page.SETTINGS -> palette.tertiaryContainer
+            AgentPage.TODAY, AgentPage.CALLS, AgentPage.PHONE, AgentPage.HISTORY -> palette.primaryContainer
+            AgentPage.PERSONAL, AgentPage.ASSISTANT, AgentPage.CONNECT, AgentPage.SETTINGS -> palette.tertiaryContainer
             else -> palette.secondaryContainer
         }
         val backdrop=Brush.verticalGradient(0f to lerp(palette.background,highlight,.76f),
             .39f to palette.background,1f to lerp(palette.surface,palette.secondaryContainer,.22f))
         Box(Modifier.fillMaxSize().background(backdrop)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top))
-            .then(if(page in tabs) Modifier.imePadding() else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-                if (page in tabs) {
-                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
+            .imePadding()
+            .then(if (route.isTopLevel) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))),
+            contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().fillMaxHeight()) {
+                if (route.isTopLevel) {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                        if (page == Page.HOUSE) {
-                            val tab = pager.settledPage
-                            if(tab!=1) IconButton(
-                                onClick={ statsTab=tab },
-                                enabled=!pager.isScrollInProgress,
-                                modifier=Modifier.semantics { contentDescription="Статистика · " + sections[tab] }
-                            ) {
-                                val ink=LocalContentColor.current
-                                androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
-                                    val w=size.width/24f
-                                    listOf(10f,17f,7f).forEachIndexed { index,height ->
-                                        drawRoundRect(ink,androidx.compose.ui.geometry.Offset((3f+6.5f*index)*w,(21f-height)*w),
-                                            androidx.compose.ui.geometry.Size(4.5f*w,height*w),
-                                            androidx.compose.ui.geometry.CornerRadius(w,w))
-                                    }
-                                }
-                            }
-                            if(statsTab==0 || statsTab==2) {
-                                HomeStatistics(statsTab,rock,remember { activity.get<LightControl>() }) { statsTab=-1 }
-                            }
-                            if (tab == 3) IconButton({ addingBill = true }) {
-                                Icon(Icons.Default.Add, "Додати послугу")
-                            } else IconButton({ navigate(destinations[tab]) }) {
-                                Icon(Icons.Default.Settings, "Налаштування · " + sections[tab])
-                            }
-                        }
-                        if(page==Page.HOME) IconButton(onClick={ navigate(Page.HISTORY) }) {
-                            Icon(Icons.Default.DateRange,"Історія дзвінків")
-                        }
+                        Text(route.title, Modifier.weight(1f).semantics { heading() },
+                            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+                        if (page == AgentPage.HOUSE) HouseToolbar(
+                            pager, rock, activity, statsTab, { statsTab = it },
+                            onAddBill = { addingBill = true }, onNavigate = ::navigate,
+                        )
+                        AgentMoreMenu(onNavigate = ::navigate, enabled = !setup.saving)
                     }
-                } else AgentTopBar(page.title, !setup.saving, goBack)
-                key(page) {
-                    val body = if (page==Page.HOUSE) Modifier.fillMaxSize() else Modifier.verticalScroll(rememberScrollState())
-                    Column(Modifier.weight(1f).then(body).padding(horizontal=20.dp).padding(bottom=if(page==Page.HOUSE) 0.dp else 24.dp),
+                } else AgentTopBar(route.title, !setup.saving, goBack) {
+                    if (page == AgentPage.CALLS) IconButton(onClick = { navigate(AgentPage.HISTORY) }) {
+                        Icon(Icons.Default.DateRange, "Історія дзвінків")
+                    }
+                }
+                pageStateHolder.SaveableStateProvider(route.stateKey) {
+                    val houseRoot = route == AgentRoute(AgentPage.HOUSE)
+                    val body = if (houseRoot) Modifier.fillMaxSize() else Modifier.verticalScroll(rememberScrollState())
+                    Column(Modifier.weight(1f).then(body).padding(horizontal = 20.dp).padding(bottom = if (houseRoot) 0.dp else 24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         when (page) {
-                            Page.HOME -> {
+                            AgentPage.TODAY -> TodaySection(route.detailKey, ::navigateRoute)
+                            AgentPage.PERSONAL -> PersonalSection(route.detailKey, ::navigateRoute)
+                            AgentPage.AUTO -> AutoSection(route.detailKey, ::navigateRoute)
+                            AgentPage.FINANCE -> FinanceSection(route.detailKey, ::navigateRoute)
+                            AgentPage.CALLS -> {
                                 Panel(active = receiver.online || ready) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Box(Modifier.size(10.dp).background(if (receiver.online || ready)
@@ -188,85 +187,70 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                         else -> "Налаштувати підключення"
                                     }, {
                                         if (canConnect) confirm = true else navigate(when {
-                                            !setup.paired || !setup.hasKey -> Page.CONNECT
-                                            setup.assistantUnavailable -> Page.ASSISTANT
-                                            else -> Page.PHONE
+                                            !setup.paired || !setup.hasKey -> AgentPage.CONNECT
+                                            setup.assistantUnavailable -> AgentPage.ASSISTANT
+                                            else -> AgentPage.PHONE
                                         })
                                     }, enabled = !blocked && !launchingPhone && !shell.busy)
                                     if (canConnect && !receiver.running) Hint("Один дзвінок · очікування до 20 хв")
                                 }
                                 Panel {
-                                    StatusLine("ChatGPT", setup.paired, if (setup.paired) "Підключено" else "Не підключено") { navigate(Page.CONNECT) }
+                                    StatusLine("ChatGPT", setup.paired, if (setup.paired) "Підключено" else "Не підключено") { navigate(AgentPage.CONNECT) }
                                     HorizontalDivider()
-                                    StatusLine("OpenAI API", setup.hasKey, if (setup.hasKey) "Налаштовано" else "Потрібен ключ") { navigate(Page.CONNECT) }
+                                    StatusLine("OpenAI API", setup.hasKey, if (setup.hasKey) "Налаштовано" else "Потрібен ключ") { navigate(AgentPage.CONNECT) }
                                     HorizontalDivider()
                                     StatusLine("Телефон", shell.running, when {
                                         shell.running -> "Готовий"
                                         shell.paired -> "Сполучено"
                                         else -> "Потрібен доступ"
-                                    }) { navigate(Page.PHONE) }
+                                    }) { navigate(AgentPage.PHONE) }
                                 }
                             }
-                            Page.HOUSE -> {
-                                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(28.dp)).padding(4.dp)) {
-                                    sections.forEachIndexed { i,label ->
-                                        val chosen=pager.currentPage==i
-                                        Surface(onClick={ pagerScope.launch { pager.animateScrollToPage(i) } },
-                                            modifier=Modifier.weight(1f),shape=RoundedCornerShape(24.dp),
-                                            color=if(chosen) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent) {
-                                            Box(Modifier.then(if(chosen) Modifier.tonalWash() else Modifier).heightIn(min=48.dp),contentAlignment=Alignment.Center) {
-                                                Text(label,style=MaterialTheme.typography.labelLarge,fontWeight=if(chosen) FontWeight.Bold else FontWeight.Normal)
-                                            }
-                                        }
-                                    }
-                                }
-                                HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth(),
-                                    pageSpacing=16.dp,verticalAlignment=Alignment.Top) { section ->
-                                    when(section) {
-                                        3 -> UtilityBills(addingBill,statsTab==3,{statsTab=-1}) { addingBill = false }
-                                        2 -> FloorScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
-                                        1 -> LightScreen(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
-                                        else -> House(rock,activity) { navigate(Page.VACUUM_SETTINGS) }
-                                    }
-                                }
-                            }
-                            Page.FLOOR_SETTINGS -> FloorSettings(remember { activity.get<LightControl>() }) { navigate(Page.LIGHT_SETTINGS) }
-                            Page.VACUUM_SETTINGS -> VacuumSettings(rock,activity,setup.paired) { navigate(Page.CONNECT) }
-                            Page.LIGHT_SETTINGS -> LightSettings(remember { activity.get<LightControl>() },activity,setup.paired) { navigate(Page.CONNECT) }
-                            Page.SETTINGS -> {
+                            AgentPage.HOUSE -> HouseSection(
+                                route.detailKey, pager, rock, activity, addingBill, statsTab,
+                                closeStats = { statsTab = -1 }, closeAdd = { addingBill = false },
+                                navigate = ::navigateRoute,
+                            )
+                            AgentPage.FLOOR_SETTINGS -> FloorSettings(remember { activity.get<LightControl>() }) { navigate(AgentPage.LIGHT_SETTINGS) }
+                            AgentPage.VACUUM_SETTINGS -> VacuumSettings(rock,activity,setup.paired) { navigate(AgentPage.CONNECT) }
+                            AgentPage.LIGHT_SETTINGS -> LightSettings(remember { activity.get<LightControl>() },activity,setup.paired) { navigate(AgentPage.CONNECT) }
+                            AgentPage.SETTINGS -> {
                                 Panel {
                                     Text("Дім",style=MaterialTheme.typography.titleLarge)
-                                    MenuRow("Smart Life", "Мережа, обліковий запис і світло") { navigate(Page.LIGHT_SETTINGS) }
+                                    MenuRow("Smart Life", "Мережа, обліковий запис і світло") { navigate(AgentPage.LIGHT_SETTINGS) }
                                     HorizontalDivider()
-                                    MenuRow("Тепла підлога", "Термостати, діагностика й сценарії") { navigate(Page.FLOOR_SETTINGS) }
+                                    MenuRow("Тепла підлога", "Термостати, діагностика й сценарії") { navigate(AgentPage.FLOOR_SETTINGS) }
                                     HorizontalDivider()
-                                    MenuRow("Roborock", "Підключення й доступ ChatGPT") { navigate(Page.VACUUM_SETTINGS) }
+                                    MenuRow("Roborock", "Підключення й доступ ChatGPT") { navigate(AgentPage.VACUUM_SETTINGS) }
                                 }
                                 Panel {
                                     Text("Дзвінки",style=MaterialTheme.typography.titleLarge)
-                                    MenuRow("Підключення", "ChatGPT та API-ключ") { navigate(Page.CONNECT) }
+                                    MenuRow("Підключення", "ChatGPT та API-ключ") { navigate(AgentPage.CONNECT) }
                                     HorizontalDivider()
-                                    MenuRow("Доступ до телефону", if (shell.running) "Активний" else "Налаштувати Android") { navigate(Page.PHONE) }
+                                    MenuRow("Доступ до телефону", if (shell.running) "Активний" else "Налаштувати Android") { navigate(AgentPage.PHONE) }
                                     HorizontalDivider()
-                                    MenuRow("Асистент", "${setup.profile.name} · ${VoiceModel.fromApiName(setup.model).label}") { navigate(Page.ASSISTANT) }
+                                    MenuRow("Асистент", "${setup.profile.name} · ${VoiceModel.fromApiName(setup.model).label}") { navigate(AgentPage.ASSISTANT) }
                                 }
                                 Panel {
                                     Text("Обслуговування",style=MaterialTheme.typography.titleLarge)
-                                    MenuRow("Діагностика", "Автоматична перевірка та звіт") { navigate(Page.DIAGNOSTICS) }
+                                    MenuRow("Діагностика", "Автоматична перевірка та звіт") { navigate(AgentPage.DIAGNOSTICS) }
                                     HorizontalDivider()
-                                    MenuRow("Історія дзвінків", "Локальні результати") { vm.refresh(); navigate(Page.HISTORY) }
+                                    MenuRow("Історія дзвінків", "Локальні результати") { vm.refresh(); navigate(AgentPage.HISTORY) }
                                     HorizontalDivider()
                                     MenuRow("Робота у фоні", "Налаштування батареї Android") { activity.batterySettings() }
                                 }
                                 Hint("Personal Agent ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}")
                             }
-                            Page.CONNECT -> ConnectionScreen(setup, blocked, vm, activity)
-                            Page.PHONE -> PhoneScreen(shell, blocked, activity)
-                            Page.ASSISTANT -> AssistantScreen(setup, blocked, vm)
-                            Page.DIAGNOSTICS -> DiagnosticsScreen(setup, receiver, shell, vm, activity)
-                            Page.HISTORY -> HistoryScreen(setup, blocked, vm)
+                            AgentPage.CONNECT -> ConnectionScreen(setup, blocked, vm, activity)
+                            AgentPage.PHONE -> PhoneScreen(shell, blocked, activity)
+                            AgentPage.ASSISTANT -> AssistantScreen(setup, blocked, vm)
+                            AgentPage.DIAGNOSTICS -> DiagnosticsScreen(setup, receiver, shell, vm, activity) {
+                                navigate(AgentPage.STORAGE_DIAGNOSTIC)
+                            }
+                            AgentPage.STORAGE_DIAGNOSTIC -> PersonalStorageDiagnosticScreen(onBack = goBack, embedded = true)
+                            AgentPage.HISTORY -> HistoryScreen(setup, blocked, vm)
                         }
-                        if (setup.message.isNotBlank() && page != Page.HOUSE) {
+                        if (setup.message.isNotBlank() && page != AgentPage.HOUSE) {
                             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(14.dp)) {
                                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(setup.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -276,21 +260,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                         }
                     }
                 }
-                if(page in tabs) NavigationBar(
-                    modifier=Modifier.background(Brush.verticalGradient(listOf(palette.surface,
-                        lerp(palette.surface,palette.primaryContainer,.30f))),RoundedCornerShape(topStart=28.dp,topEnd=28.dp)),
-                    windowInsets=WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
-                    tonalElevation=0.dp,containerColor=Color.Transparent
-                ) {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(selected=page==tab,onClick={ navigate(tab) },
-                            icon={ Icon(when(tab) {
-                                Page.HOME -> Icons.Default.Phone
-                                Page.HOUSE -> Icons.Default.Home
-                                else -> Icons.Default.Settings
-                            },null) },label={ Text(tab.title,maxLines=1) })
-                    }
-                }
+                if (route.isTopLevel) AgentNavigationBar(page, ::navigate)
             }
         }
     }
@@ -304,7 +274,9 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                 ShellRuntime.startAuto(activity) { ok ->
                     activity.runOnUiThread {
                         launchingPhone = false
-                        if (!activity.isDestroyed && page == Page.HOME) {
+                        // The callback may arrive after Back/another tab. Read the live
+                        // delegated stack, not the page snapshot captured at launch.
+                        if (!activity.isDestroyed && AgentNavigation.isCurrent(stack, AgentPage.CALLS)) {
                             if (ok && activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                                 activity.startReceiver()
                             else if (ok) vm.message("Доступ до телефону запущено. Натисни «Підключитися», щоб увімкнути приймач.")
@@ -318,14 +290,16 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AgentTopBar(title: String, canGoBack: Boolean, onBack: () -> Unit) {
+@Composable private fun AgentTopBar(title: String, canGoBack: Boolean, onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
-        title = { Text(title, fontWeight = FontWeight.SemiBold) },
+        title = { Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold) },
         navigationIcon = {
             IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(48.dp)) {
                 Icon(painterResource(R.drawable.ic_agent_back), contentDescription = "Назад", modifier = Modifier.size(24.dp))
             }
         },
+        actions = actions,
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
     )
@@ -335,7 +309,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().tonalWash(active)
-            .then(if(toggle!=null) Modifier.clickable(onClick=toggle) else Modifier).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            .then(if(toggle!=null) Modifier.clickable(role = Role.Button, onClick=toggle) else Modifier).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 @Composable private fun Primary(label: String, action: () -> Unit, enabled: Boolean = true, error: Boolean = false) {
@@ -353,7 +327,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable private fun MenuRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         val icon=when(title) {
             "Smart Life" -> Icons.Default.Star
             "Тепла підлога" -> Icons.Default.Home
@@ -374,7 +348,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     }
 }
 @Composable private fun StatusLine(title: String, ready: Boolean, status: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Surface(shape = RoundedCornerShape(50), color = if (ready) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
             Text(status, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
@@ -651,7 +625,8 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
 }
 
 @Composable private fun DiagnosticsScreen(setup: SetupState, receiver: ReceiverState, shell: ShellRuntime.State,
-                                          vm: AgentViewModel, activity: BridgeActivity) {
+                                          vm: AgentViewModel, activity: BridgeActivity,
+                                          openStorageDiagnostic: () -> Unit) {
     var number by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     val blocked = receiver.running || setup.testing
@@ -679,6 +654,12 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
             OutlinedButton(onClick = { vm.export(activity::shareReport) }, enabled = !setup.testing, modifier = Modifier.weight(1f)) { Text("Поділитися") }
             OutlinedButton(onClick = { vm.export(activity::copyReport) }, enabled = !setup.testing, modifier = Modifier.weight(1f)) { Text("Копіювати") }
         }
+    }
+    Panel {
+        Text("Локальне сховище", style = MaterialTheme.typography.titleLarge)
+        Hint("Окрема перевірка збереження, читання й видалення штучного тестового запису. Не змінює твої дані.")
+        OutlinedButton(onClick = openStorageDiagnostic, enabled = !blocked && !setup.saving,
+            modifier = Modifier.fillMaxWidth()) { Text("Перевірка локальних даних") }
     }
     Panel {
         Text("Тестовий дзвінок", style = MaterialTheme.typography.titleLarge)
@@ -875,28 +856,4 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         drawCircle(surface,r*.25f,turret)
         drawLine(accent,center.copy(x=center.x-r*.18f,y=center.y+r*.45f),center.copy(x=center.x+r*.18f,y=center.y+r*.45f),3.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
     }
-}
-
-@Composable private fun HomeStatistics(tab:Int,rock:RockControl,control:LightControl,close:()->Unit) {
-    if(tab==0) {
-        val robot by rock.ui.collectAsStateWithLifecycle()
-        val monitor by rock.cloth.state.collectAsStateWithLifecycle()
-        val starting by rock.cloth.starting.collectAsStateWithLifecycle()
-        if(robot.paired) {
-            RobotStatsDialog(rock,!robot.busy && monitor==null && !starting,close)
-            return
-        }
-    } else {
-        val lights by control.ui.collectAsStateWithLifecycle()
-        if(lights.paired) {
-            run {
-                val floors by control.floors.collectAsStateWithLifecycle()
-                ComfortStats(control.heat,floors,close)
-            }
-            return
-        }
-    }
-    AlertDialog(onDismissRequest=close,title={Text("Статистика")},
-        text={ Text("Підключи "+(if(tab==0) "Roborock" else "Smart Life")+" в налаштуваннях цієї вкладки.") },
-        confirmButton={ TextButton(close) { Text("Закрити") } })
 }

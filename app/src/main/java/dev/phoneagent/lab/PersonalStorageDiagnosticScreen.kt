@@ -40,7 +40,7 @@ private fun fixture(counter: Int) = RecordDraft(
 
 /** Explicitly opened by a local owner from diagnostics; never creates or edits real data. */
 @Composable
-internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit) {
+internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boolean = false) {
     val context = LocalContext.current.applicationContext
     var current by remember { mutableStateOf<StoredRecord<FixtureValue>?>(null) }
     var busy by remember { mutableStateOf(true) }
@@ -73,11 +73,15 @@ internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) { run { null } }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        // The unified app shell already supplies scrolling, padding and Back in embedded mode.
+        // Composing a second vertical scroll inside it would give the child unbounded height.
+        if (embedded) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TextButton(onClick = onBack) { Text("Назад") }
-        Text("Перевірка локальних даних", style = MaterialTheme.typography.headlineSmall)
+        if (!embedded) {
+            TextButton(onClick = onBack) { Text("Назад") }
+            Text("Перевірка локальних даних", style = MaterialTheme.typography.headlineSmall)
+        }
         Text("Тільки штучний тестовий запис. Не використовує налаштування, рахунки або історію пристроїв.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (status.isNotBlank()) Text(status)
