@@ -23,7 +23,7 @@ import dev.phoneagent.shellruntime.PairReplyReceiver
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.io.File
 
-private val AgentLight = lightColorScheme(
+internal val AgentLight = lightColorScheme(
     primary = Color(0xFF086B58), onPrimary = Color.White,
     primaryContainer = Color(0xFFD8F1E9), onPrimaryContainer = Color(0xFF084C40),
     background = Color(0xFFF5F7F6), onBackground = Color(0xFF18221F),
@@ -32,7 +32,7 @@ private val AgentLight = lightColorScheme(
     outline = Color(0xFF84978F), outlineVariant = Color(0xFFD6E0DB),
     error = Color(0xFFA73436)
 )
-private val AgentDark = darkColorScheme(
+internal val AgentDark = darkColorScheme(
     primary = Color(0xFF88D8BE), onPrimary = Color(0xFF06382C),
     primaryContainer = Color(0xFF174D40), onPrimaryContainer = Color(0xFFCBF5E7),
     background = Color(0xFF101815), onBackground = Color(0xFFE3EEE9),
