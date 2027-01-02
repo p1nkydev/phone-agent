@@ -66,11 +66,16 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val route = stack.last()
     val page = route.page
     val pageStateHolder = rememberSaveableStateHolder()
-    fun navigateRoute(next: AgentRoute) {
-        stack = AgentNavigation.navigate(stack, next)
+    fun replaceStack(next: List<AgentRoute>) {
+        // Keep root-tab state, but discard abandoned details/temporary screens so saved form
+        // state cannot grow indefinitely or resurrect after navigating back.
+        stack.filter { old -> !old.isTopLevel && next.none { it.stateKey == old.stateKey } }
+            .forEach { pageStateHolder.removeState(it.stateKey) }
+        stack = next
     }
+    fun navigateRoute(next: AgentRoute) = replaceStack(AgentNavigation.navigate(stack, next))
     fun navigate(next: AgentPage) = navigateRoute(AgentRoute(next))
-    val goBack: () -> Unit = { stack = AgentNavigation.back(stack) }
+    val goBack: () -> Unit = { replaceStack(AgentNavigation.back(stack)) }
     LaunchedEffect(pager.settledPage) {
         prefs.edit().putInt("house_tab", pager.settledPage).apply()
     }
@@ -266,7 +271,9 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                 ShellRuntime.startAuto(activity) { ok ->
                     activity.runOnUiThread {
                         launchingPhone = false
-                        if (!activity.isDestroyed && page == AgentPage.CALLS) {
+                        // The callback may arrive after Back/another tab. Read the live
+                        // delegated stack, not the page snapshot captured at launch.
+                        if (!activity.isDestroyed && AgentNavigation.isCurrent(stack, AgentPage.CALLS)) {
                             if (ok && activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                                 activity.startReceiver()
                             else if (ok) vm.message("Доступ до телефону запущено. Натисни «Підключитися», щоб увімкнути приймач.")

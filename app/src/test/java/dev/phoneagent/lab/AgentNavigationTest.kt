@@ -57,6 +57,15 @@ class AgentNavigationTest {
         assertEquals(listOf(auto), AgentNavigation.navigate(stack, auto))
     }
 
+    @Test fun asynchronousCallSetupDoesNotRemainCurrentAfterBackOrTabChange() {
+        val whileConnecting = AgentNavigation.navigate(listOf(today), calls)
+        assertTrue(AgentNavigation.isCurrent(whileConnecting, AgentPage.CALLS))
+        assertFalse(AgentNavigation.isCurrent(AgentNavigation.back(whileConnecting), AgentPage.CALLS))
+        assertFalse(AgentNavigation.isCurrent(AgentNavigation.navigate(whileConnecting, house), AgentPage.CALLS))
+        assertFalse(AgentNavigation.isCurrent(
+            AgentNavigation.navigate(whileConnecting, AgentRoute(AgentPage.HISTORY)), AgentPage.CALLS))
+    }
+
     @Test fun duplicateNestedDestinationDoesNotCreateBackLoop() {
         val first = AgentNavigation.navigate(listOf(today), settings)
         val next = AgentNavigation.navigate(first, AgentRoute(AgentPage.CONNECT))

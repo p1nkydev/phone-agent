@@ -19,7 +19,7 @@ internal data class AgentRoute(
 ) {
     init {
         require(detailKey == null || (page in AgentNavigation.topLevelPages && detailKey.isNotBlank()))
-        require(detailTitle == null || detailKey != null)
+        require(detailTitle == null || (detailKey != null && detailTitle.isNotBlank()))
     }
 
     val title: String get() = detailTitle ?: page.title
@@ -50,6 +50,9 @@ internal object AgentNavigation {
         val existing = stack.indexOfLast { it.stateKey == next.stateKey }
         return if (existing >= 0) stack.take(existing) + next else stack + next
     }
+
+    fun isCurrent(stack: List<AgentRoute>, page: AgentPage): Boolean =
+        stack.lastOrNull() == AgentRoute(page)
 
     fun canGoBack(stack: List<AgentRoute>): Boolean =
         stack.isNotEmpty() && (stack.size > 1 || stack.last().page != AgentPage.TODAY)

@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,7 +74,7 @@ internal fun ColumnScope.HouseSection(
         houseTabs.forEachIndexed { i, label ->
             val chosen = pager.currentPage == i
             Surface(onClick = { pagerScope.launch { pager.animateScrollToPage(i) } },
-                modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.weight(1f).semantics { selected = chosen }, shape = RoundedCornerShape(24.dp),
                 color = if (chosen) MaterialTheme.colorScheme.surface else Color.Transparent) {
                 Box(Modifier.then(if (chosen) Modifier.tonalWash() else Modifier).heightIn(min = 48.dp),
                     contentAlignment = Alignment.Center) {
