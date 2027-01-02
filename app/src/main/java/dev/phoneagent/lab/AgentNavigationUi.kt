@@ -6,13 +6,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -46,8 +49,8 @@ internal fun AgentNavigationBar(
                     when (page) {
                         AgentPage.TODAY -> Icon(Icons.Default.DateRange, null)
                         AgentPage.PERSONAL -> Icon(Icons.Default.Person, null)
-                        AgentPage.HOUSE -> Icon(Icons.Default.Home, null)
-                        AgentPage.AUTO -> Icon(painterResource(R.drawable.ic_agent_auto), null)
+                        AgentPage.ASSETS -> Icon(Icons.Default.Home, null)
+                        AgentPage.CALLS -> Icon(Icons.Default.Phone, null)
                         AgentPage.FINANCE -> Icon(painterResource(R.drawable.ic_agent_wallet), null)
                         else -> error("Not a top-level destination: " + page)
                     }
@@ -59,25 +62,36 @@ internal fun AgentNavigationBar(
 }
 
 @Composable
-internal fun AgentMoreMenu(onNavigate: (AgentPage) -> Unit, enabled: Boolean = true) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.testTag("nav-more")) {
-            Icon(Icons.Default.MoreVert, "Ще")
+internal fun AgentSettingsAction(onNavigate: (AgentPage) -> Unit, enabled: Boolean = true) {
+    IconButton(onClick = { onNavigate(AgentPage.SETTINGS) }, enabled = enabled,
+        modifier = Modifier.testTag("nav-settings")) {
+        Icon(Icons.Default.Settings, "Налаштування застосунку")
+    }
+}
+
+@Composable
+internal fun AssetsSelector(
+    selected: AgentPage, onSelect: (AgentPage) -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(28.dp)).padding(4.dp)) {
+            AgentNavigation.assetPages.forEach { section ->
+                val chosen = selected == section
+                Surface(onClick = { onSelect(section) },
+                    modifier = Modifier.weight(1f).semantics { this.selected = chosen }
+                        .testTag("assets-" + section.name.lowercase()),
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (chosen) MaterialTheme.colorScheme.surface else Color.Transparent) {
+                    Box(Modifier.then(if (chosen) Modifier.tonalWash() else Modifier).heightIn(min = 48.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(section.title, style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text(AgentPage.CALLS.title) },
-                leadingIcon = { Icon(Icons.Default.Phone, null) },
-                modifier = Modifier.testTag("nav-calls"),
-                onClick = { expanded = false; onNavigate(AgentPage.CALLS) }
-            )
-            DropdownMenuItem(
-                text = { Text(AgentPage.SETTINGS.title) },
-                leadingIcon = { Icon(Icons.Default.Settings, null) },
-                modifier = Modifier.testTag("nav-settings"),
-                onClick = { expanded = false; onNavigate(AgentPage.SETTINGS) }
-            )
-        }
+        // Reserve both contextual action slots even on lights/vehicle to keep the selector stable.
+        Row(Modifier.width(96.dp), horizontalArrangement = Arrangement.End, content = actions)
     }
 }

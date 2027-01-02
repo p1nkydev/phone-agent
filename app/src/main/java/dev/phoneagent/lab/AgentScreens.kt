@@ -51,10 +51,14 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     val shell by ShellRuntime.state.collectAsStateWithLifecycle()
     val rock = remember { activity.get<RockControl>() }
     val prefs = remember { activity.getSharedPreferences("navigation", 0) }
-    val pager = rememberPagerState(initialPage = prefs.getInt("house_tab",
-        if (prefs.getBoolean("lights", false)) 1 else 0).coerceIn(0, 3)) { 4 }
+    val pager = rememberPagerState(initialPage = AgentNavigation.housePagerInitial(prefs.getInt("house_tab",
+        if (prefs.getBoolean("lights", false)) 1 else 0))) { 3 }
     var statsTab by rememberSaveable { mutableIntStateOf(-1) }
     var addingBill by rememberSaveable { mutableStateOf(false) }
+    var utilityStats by rememberSaveable { mutableStateOf(false) }
+    var lastAsset by rememberSaveable {
+        mutableStateOf(AgentNavigation.assetRoot(prefs.getString("asset_segment", prefs.getString("root_tab", null))))
+    }
     var stack by rememberSaveable(stateSaver = listSaver<List<AgentRoute>, String>(
         save = { AgentNavigation.save(it) }, restore = { AgentNavigation.restore(it) },
     )) {
@@ -73,7 +77,11 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
             .forEach { pageStateHolder.removeState(it.stateKey) }
         stack = next
     }
-    fun navigateRoute(next: AgentRoute) = replaceStack(AgentNavigation.navigate(stack, next))
+    fun navigateRoute(next: AgentRoute) {
+        val resolved = if (next.page == AgentPage.ASSETS && next.isTopLevel) AgentRoute(lastAsset) else next
+        if (resolved.isTopLevel && resolved.page in AgentNavigation.assetPages) lastAsset = resolved.page
+        replaceStack(AgentNavigation.navigate(stack, resolved))
+    }
     fun navigate(next: AgentPage) = navigateRoute(AgentRoute(next))
     val goBack: () -> Unit = { replaceStack(AgentNavigation.back(stack)) }
     LaunchedEffect(pager.settledPage) {
@@ -89,12 +97,18 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
     }
     val root = stack.first().page
     LaunchedEffect(root) {
-        prefs.edit().putString("root_tab", root.name).putBoolean("house", root == AgentPage.HOUSE).apply()
+        val edit = prefs.edit().putString("root_tab", root.name).putBoolean("house", root == AgentPage.HOUSE)
+        if (root in AgentNavigation.assetPages) {
+            lastAsset = root
+            edit.putString("asset_segment", root.name)
+        }
+        edit.apply()
     }
     LaunchedEffect(route.stateKey) {
-        if (route != AgentRoute(AgentPage.HOUSE)) {
-            statsTab = -1
+        if (route != AgentRoute(AgentPage.HOUSE)) statsTab = -1
+        if (!route.isUtilityRoute()) {
             addingBill = false
+            utilityStats = false
         }
     }
     val blocked = receiver.running || setup.testing || setup.saving || !setup.loaded
@@ -136,27 +150,38 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(route.title, Modifier.weight(1f).semantics { heading() },
                             style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                        if (page == AgentPage.HOUSE) HouseToolbar(
-                            pager, rock, activity, statsTab, { statsTab = it },
-                            onAddBill = { addingBill = true }, onNavigate = ::navigate,
-                        )
-                        AgentMoreMenu(onNavigate = ::navigate, enabled = !setup.saving)
+                        if (page == AgentPage.CALLS) IconButton(onClick = { navigate(AgentPage.HISTORY) }) {
+                            Icon(Icons.Default.DateRange, "Історія дзвінків")
+                        }
+                        AgentSettingsAction(onNavigate = ::navigate, enabled = !setup.saving)
+                    }
+                    if (route.rootTab == AgentPage.ASSETS) {
+                        Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 10.dp)) {
+                            AssetsSelector(page, ::navigate) {
+                                if (page == AgentPage.HOUSE) HouseToolbar(
+                                    pager, rock, activity, statsTab, { statsTab = it }, onNavigate = ::navigate,
+                                )
+                            }
+                        }
                     }
                 } else AgentTopBar(route.title, !setup.saving, goBack) {
-                    if (page == AgentPage.CALLS) IconButton(onClick = { navigate(AgentPage.HISTORY) }) {
-                        Icon(Icons.Default.DateRange, "Історія дзвінків")
-                    }
+                    if (route.isUtilityRoute()) UtilityToolbar(
+                        onStats = { utilityStats = true }, onAdd = { addingBill = true },
+                    )
                 }
                 pageStateHolder.SaveableStateProvider(route.stateKey) {
-                    val houseRoot = route == AgentRoute(AgentPage.HOUSE)
-                    val body = if (houseRoot) Modifier.fillMaxSize() else Modifier.verticalScroll(rememberScrollState())
-                    Column(Modifier.weight(1f).then(body).padding(horizontal = 20.dp).padding(bottom = if (houseRoot) 0.dp else 24.dp),
+                    // The housing pager and legacy utility list already scroll their own pages.
+                    val selfScroll = route == AgentRoute(AgentPage.HOUSE) || route.isUtilityRoute()
+                    val body = if (selfScroll) Modifier.fillMaxSize() else Modifier.verticalScroll(rememberScrollState())
+                    Column(Modifier.weight(1f).then(body).padding(horizontal = 20.dp).padding(bottom = if (selfScroll) 0.dp else 24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         when (page) {
                             AgentPage.TODAY -> TodaySection(route.detailKey, ::navigateRoute)
                             AgentPage.PERSONAL -> PersonalSection(route.detailKey, ::navigateRoute)
                             AgentPage.AUTO -> AutoSection(route.detailKey, ::navigateRoute)
-                            AgentPage.FINANCE -> FinanceSection(route.detailKey, ::navigateRoute)
+                            AgentPage.FINANCE -> FinanceSection(route.detailKey, ::navigateRoute) {
+                                UtilityBills(addingBill, utilityStats, { utilityStats = false }, { addingBill = false })
+                            }
                             AgentPage.CALLS -> {
                                 Panel(active = receiver.online || ready) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -206,10 +231,8 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                                     }) { navigate(AgentPage.PHONE) }
                                 }
                             }
-                            AgentPage.HOUSE -> HouseSection(
-                                route.detailKey, pager, rock, activity, addingBill, statsTab,
-                                closeStats = { statsTab = -1 }, closeAdd = { addingBill = false },
-                                navigate = ::navigateRoute,
+                            AgentPage.HOUSE, AgentPage.ASSETS -> HouseSection(
+                                route.detailKey, pager, rock, activity, navigate = ::navigateRoute,
                             )
                             AgentPage.FLOOR_SETTINGS -> FloorSettings(remember { activity.get<LightControl>() }) { navigate(AgentPage.LIGHT_SETTINGS) }
                             AgentPage.VACUUM_SETTINGS -> VacuumSettings(rock,activity,setup.paired) { navigate(AgentPage.CONNECT) }
@@ -251,7 +274,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                             AgentPage.SCHEDULE_DIAGNOSTIC -> PersonalScheduleDiagnosticScreen(onBack = goBack, embedded = true)
                             AgentPage.HISTORY -> HistoryScreen(setup, blocked, vm)
                         }
-                        if (setup.message.isNotBlank() && page != AgentPage.HOUSE) {
+                        if (setup.message.isNotBlank() && page != AgentPage.HOUSE && !route.isUtilityRoute()) {
                             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(14.dp)) {
                                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(setup.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -261,7 +284,7 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                         }
                     }
                 }
-                if (route.isTopLevel) AgentNavigationBar(page, ::navigate)
+                if (route.isTopLevel) AgentNavigationBar(route.rootTab, ::navigate)
             }
         }
     }
