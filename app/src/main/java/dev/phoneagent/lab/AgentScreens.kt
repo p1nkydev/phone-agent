@@ -244,10 +244,11 @@ fun AgentScreens(vm: AgentViewModel, activity: BridgeActivity) {
                             AgentPage.CONNECT -> ConnectionScreen(setup, blocked, vm, activity)
                             AgentPage.PHONE -> PhoneScreen(shell, blocked, activity)
                             AgentPage.ASSISTANT -> AssistantScreen(setup, blocked, vm)
-                            AgentPage.DIAGNOSTICS -> DiagnosticsScreen(setup, receiver, shell, vm, activity) {
-                                navigate(AgentPage.STORAGE_DIAGNOSTIC)
-                            }
+                            AgentPage.DIAGNOSTICS -> DiagnosticsScreen(setup, receiver, shell, vm, activity,
+                                openStorageDiagnostic = { navigate(AgentPage.STORAGE_DIAGNOSTIC) },
+                                openScheduleDiagnostic = { navigate(AgentPage.SCHEDULE_DIAGNOSTIC) })
                             AgentPage.STORAGE_DIAGNOSTIC -> PersonalStorageDiagnosticScreen(onBack = goBack, embedded = true)
+                            AgentPage.SCHEDULE_DIAGNOSTIC -> PersonalScheduleDiagnosticScreen(onBack = goBack, embedded = true)
                             AgentPage.HISTORY -> HistoryScreen(setup, blocked, vm)
                         }
                         if (setup.message.isNotBlank() && page != AgentPage.HOUSE) {
@@ -626,7 +627,7 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
 
 @Composable private fun DiagnosticsScreen(setup: SetupState, receiver: ReceiverState, shell: ShellRuntime.State,
                                           vm: AgentViewModel, activity: BridgeActivity,
-                                          openStorageDiagnostic: () -> Unit) {
+                                          openStorageDiagnostic: () -> Unit, openScheduleDiagnostic: () -> Unit) {
     var number by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     val blocked = receiver.running || setup.testing
@@ -660,6 +661,12 @@ private val AssistantProfileSaver = listSaver<AssistantProfile, Any>(
         Hint("Окрема перевірка збереження, читання й видалення штучного тестового запису. Не змінює твої дані.")
         OutlinedButton(onClick = openStorageDiagnostic, enabled = !blocked && !setup.saving,
             modifier = Modifier.fillMaxWidth()) { Text("Перевірка локальних даних") }
+    }
+    Panel {
+        Text("Планувальник", style = MaterialTheme.typography.titleLarge)
+        Hint("Створення тестового нагадування лише за твоєю дією. Не запускає пристрої або дзвінки.")
+        OutlinedButton(onClick = openScheduleDiagnostic, enabled = !blocked && !setup.saving,
+            modifier = Modifier.fillMaxWidth()) { Text("Перевірка планувальника") }
     }
     Panel {
         Text("Тестовий дзвінок", style = MaterialTheme.typography.titleLarge)
