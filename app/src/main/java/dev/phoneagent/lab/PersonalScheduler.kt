@@ -119,7 +119,9 @@ object PersonalScheduler {
 
     private class NotificationHandler(private val context: Context, private val diagnostic: Boolean) : ScheduleActionHandler {
         private val manager = context.getSystemService(NotificationManager::class.java)
-        override val replaySafe = true // same occurrence tag + ID updates, never creates a second item.
+        // A stable Android tag prevents two simultaneously visible cards, but cannot prove that
+        // a dismissed notification won't alert again after a crash. Never replay an ambiguous post.
+        override val replaySafe = false
 
         fun notificationsAllowed(): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==

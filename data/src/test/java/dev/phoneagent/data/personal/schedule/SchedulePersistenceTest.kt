@@ -121,9 +121,11 @@ class SchedulePersistenceTest {
         assertEquals(DispatchResult.NO_ACTION, coordinator(handler).dispatch(next.key(id)!!))
     }
 
-    @Test fun expiredClaimCanReplayOnlyDeclaredSafeHandler() {
+    @Test fun expiredNotificationClaimDoesNotRepostAfterPotentiallyDismissedCard() {
         val handler = Handler(replaySafe = false)
         val scheduler = coordinator(handler)
+        // The old process may have submitted a notification that was later dismissed before
+        // recording POSTED. The new process cannot distinguish that from a pre-dispatch crash.
         val claimed = task().copy(current = Occurrence(0, OccurrenceState.CLAIMED, attempts = 1,
             leaseToken = "old_lease", leaseUntil = clock.instant().minusSeconds(1), mayHaveDispatched = true))
         // Simulate a process dying immediately after a previously persisted claim.
