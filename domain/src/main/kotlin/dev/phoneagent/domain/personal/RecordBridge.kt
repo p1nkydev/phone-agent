@@ -53,14 +53,46 @@ const val RECORD_BRIDGE_VERSION = 1
 const val MAX_WIRE_REVISION = 9_007_199_254_740_991L
 private const val MAX_FUTURE_EXPIRY_SECONDS = 300L
 
-/** Guard explicit fixture erasure against loss of receipts while redelivery is possible. */
+/** A payload-free marker valid only within the same observed Android boot. */
+data class RecordBridgeEraseBarrier(
+    val bootIdentity: Int?,
+    val sinceElapsedMs: Long,
+    val notBeforeElapsedMs: Long,
+) {
+    init {
+        require(sinceElapsedMs >= 0 && notBeforeElapsedMs == Math.addExact(sinceElapsedMs, RecordBridgeErasePolicy.COOLDOWN_MS))
+        require(bootIdentity == null || bootIdentity >= 0)
+    }
+}
+
+/** Guard explicit fixture erasure against receipt loss while redelivery is possible. */
 object RecordBridgeErasePolicy {
     // Covers the accepted expiry bound plus network round-trip/delivery margin.
     const val COOLDOWN_MS = 360_000L
-    fun afterPoll(nowMillis: Long, previousDeadline: Long): Long =
-        maxOf(previousDeadline, Math.addExact(nowMillis, COOLDOWN_MS))
-    fun mayErase(nowMillis: Long, deadline: Long, receiverActive: Boolean): Boolean =
-        !receiverActive && nowMillis >= deadline
+
+    fun afterPoll(nowElapsedMs: Long, bootIdentity: Int?): RecordBridgeEraseBarrier =
+        RecordBridgeEraseBarrier(bootIdentity, nowElapsedMs, Math.addExact(nowElapsedMs, COOLDOWN_MS))
+
+    /**
+     * A reboot resets elapsedRealtime. If boot identity cannot be established, only a new
+     * barrier created in the current process is trusted. Never compare a prior boot's
+     * elapsed time or use wall-clock time to authorize erasure.
+     */
+    fun reconcile(
+        previous: RecordBridgeEraseBarrier?,
+        nowElapsedMs: Long,
+        bootIdentity: Int?,
+        unknownBootEstablishedInProcess: Boolean,
+    ): RecordBridgeEraseBarrier? {
+        if (previous == null) return null
+        val sameBoot = if (bootIdentity != null) previous.bootIdentity == bootIdentity
+            else previous.bootIdentity == null && unknownBootEstablishedInProcess
+        return if (sameBoot && nowElapsedMs >= previous.sinceElapsedMs) previous
+            else afterPoll(nowElapsedMs, bootIdentity)
+    }
+
+    fun mayErase(nowElapsedMs: Long, barrier: RecordBridgeEraseBarrier?, receiverActive: Boolean): Boolean =
+        !receiverActive && (barrier == null || nowElapsedMs >= barrier.notBeforeElapsedMs)
 }
 
 /** Local authorization complements the provider's paired-owner authentication. */
