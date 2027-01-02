@@ -52,19 +52,25 @@ internal class RecordBridgeReceiver : Service() {
             return START_NOT_STICKY
         }
         if (job != null) return START_NOT_STICKY
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Тестовий Bridge", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 82, Intent(this, BridgeActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 83, Intent(this, RecordBridgeReceiver::class.java).setAction(STOP),
-            PendingIntent.FLAG_IMMUTABLE)
-        startForeground(NOTIFICATION, Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("Personal Agent · тестовий Bridge")
-            .setContentText("Лише тестові записи · до 20 хв")
-            .setContentIntent(open)
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,
-                "Зупинити", stop).build())
-            .setOngoing(true).build())
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Тестовий Bridge", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(this, 82, Intent(this, BridgeActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val stop = PendingIntent.getService(this, 83, Intent(this, RecordBridgeReceiver::class.java).setAction(STOP),
+                PendingIntent.FLAG_IMMUTABLE)
+            startForeground(NOTIFICATION, Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentTitle("Personal Agent · тестовий Bridge")
+                .setContentText("Лише тестові записи · до 20 хв")
+                .setContentIntent(open)
+                .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,
+                    "Зупинити", stop).build())
+                .setOngoing(true).build())
+        } catch (_: Exception) {
+            status.value = "Android не дозволив запустити тестовий Bridge"
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         val credentials = runCatching { settings.credentials() }.getOrNull()
         if (credentials == null) {
@@ -100,7 +106,7 @@ internal class RecordBridgeReceiver : Service() {
                             RecordBridgePollOutcome.STOPPED -> break
                         }
                     } catch (_: UnpairedException) {
-                        status.value = "Сполучення відкликано"
+                        status.value = "Сполучення або доступ до Bridge не підтверджено"
                         break
                     } catch (e: HttpStatusException) {
                         if (e.status in listOf(400, 404, 405, 422)) {

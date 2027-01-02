@@ -49,6 +49,15 @@ class AgentNavigationTest {
         assertEquals(settings, AgentNavigation.back(AgentNavigation.back(opened)).last())
     }
 
+    @Test fun schedulerDiagnosticIsNestedAndBackReturnsToDiagnostics() {
+        val diagnostics = AgentRoute(AgentPage.DIAGNOSTICS)
+        val scheduler = AgentRoute(AgentPage.SCHEDULE_DIAGNOSTIC)
+        val opened = listOf(settings, diagnostics, scheduler).fold(listOf(today), AgentNavigation::navigate)
+        assertFalse(scheduler.isTopLevel)
+        assertEquals(scheduler, opened.last())
+        assertEquals(diagnostics, AgentNavigation.back(opened).last())
+    }
+
     @Test fun callsAndHistoryReturnToOrigin() {
         var stack = listOf(AgentRoute(AgentPage.PERSONAL))
         stack = AgentNavigation.navigate(stack, calls)
