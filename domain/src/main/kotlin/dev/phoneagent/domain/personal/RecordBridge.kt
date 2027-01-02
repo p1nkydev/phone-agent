@@ -53,6 +53,16 @@ const val RECORD_BRIDGE_VERSION = 1
 const val MAX_WIRE_REVISION = 9_007_199_254_740_991L
 private const val MAX_FUTURE_EXPIRY_SECONDS = 300L
 
+/** Guard explicit fixture erasure against loss of receipts while redelivery is possible. */
+object RecordBridgeErasePolicy {
+    // Covers the accepted expiry bound plus network round-trip/delivery margin.
+    const val COOLDOWN_MS = 360_000L
+    fun afterPoll(nowMillis: Long, previousDeadline: Long): Long =
+        maxOf(previousDeadline, Math.addExact(nowMillis, COOLDOWN_MS))
+    fun mayErase(nowMillis: Long, deadline: Long, receiverActive: Boolean): Boolean =
+        !receiverActive && nowMillis >= deadline
+}
+
 /** Local authorization complements the provider's paired-owner authentication. */
 fun <T> checkRecordBridgeAuthorization(
     envelope: RecordBridgeEnvelope,
@@ -96,12 +106,12 @@ class RecordBridgeExecutor<T>(
             when (operation) {
                 is RecordBridgeOperation.Create -> mutation(repository.create(envelope.commandId, operation.id, operation.draft))
                 is RecordBridgeOperation.Update -> {
-                    if (operation.revision !in 1..MAX_WIRE_REVISION)
+                    if (operation.revision !in 1L until MAX_WIRE_REVISION)
                         RecordBridgeReport.Failed(RecordBridgeCode.INVALID_COMMAND)
                     else mutation(repository.update(envelope.commandId, operation.id, operation.revision, operation.draft))
                 }
                 is RecordBridgeOperation.Delete -> {
-                    if (operation.revision !in 1..MAX_WIRE_REVISION)
+                    if (operation.revision !in 1L until MAX_WIRE_REVISION)
                         RecordBridgeReport.Failed(RecordBridgeCode.INVALID_COMMAND)
                     else mutation(repository.delete(envelope.commandId, operation.id, operation.revision))
                 }
@@ -144,7 +154,8 @@ class RecordBridgeExecutor<T>(
                 }
             }
             val next = page.nextAfter ?: return RecordBridgeReport.Page(matching.toList(), null)
-            if (cursor != null && next.value <= cursor.value)
+            val previous = cursor
+            if (previous != null && next.value <= previous.value)
                 return RecordBridgeReport.Failed(RecordBridgeCode.STORE_UNAVAILABLE)
             cursor = next
         }

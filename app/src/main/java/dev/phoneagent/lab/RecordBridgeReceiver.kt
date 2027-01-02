@@ -47,7 +47,11 @@ internal class RecordBridgeReceiver : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action != START || job != null) return START_NOT_STICKY
+        if (intent?.action != START) {
+            if (job == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (job != null) return START_NOT_STICKY
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Тестовий Bridge", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 82, Intent(this, BridgeActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -82,7 +86,10 @@ internal class RecordBridgeReceiver : Service() {
             try {
                 while (authorized()) {
                     try {
-                        when (poller.pollOnce(credentials, ::authorized)) {
+                        val outcome = RecordBridgeEraseGuard.withPoll(applicationContext) {
+                            poller.pollOnce(credentials, ::authorized)
+                        }
+                        when (outcome) {
                             RecordBridgePollOutcome.IDLE -> status.value = "Очікую тестову команду"
                             RecordBridgePollOutcome.ACKNOWLEDGED -> status.value = "Результат тестової команди підтверджено"
                             RecordBridgePollOutcome.UNCONFIRMED -> status.value = "Підтвердження не отримано; очікую повтор"
@@ -118,6 +125,12 @@ internal class RecordBridgeReceiver : Service() {
         }
         return START_NOT_STICKY
     }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        active.value = false
+        status.value = "Android завершив час роботи тестового Bridge"
+        stopSelf()
+    }
+
     override fun onDestroy() {
         active.value = false
         scope.cancel()

@@ -86,7 +86,7 @@ class DiagnosticRecordBridge(
         val source = value.getJSONObject("source").apply { fields(setOf("kind"), setOf("external_id")) }
         require(source.string("kind") == RecordSourceKind.BRIDGE.name)
         require(value.getJSONArray("links").length() == 0)
-        val zone = observed.string("zone").also { require(it == "UTC" || it in ZoneId.getAvailableZoneIds()) }
+        val zone = observed.string("zone").also { require(it == "UTC" || it == "Europe/Kyiv") }
         return RecordDraft(
             DiagnosticFixtureValue(data.number("counter").also { require(it in 1..999) }.toInt()),
             RecordTime(utcInstant(observed.string("instant")), ZoneId.of(zone)),

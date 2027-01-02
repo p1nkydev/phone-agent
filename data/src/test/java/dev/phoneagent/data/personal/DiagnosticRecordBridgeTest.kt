@@ -107,6 +107,8 @@ class DiagnosticRecordBridgeTest {
         assertEquals("invalid_command", report(create("c2", "record_a", draft(1000))).getString("code"))
         val forgedSource = draft(1).put("source", JSONObject().put("kind", "OWNER"))
         assertEquals("invalid_command", report(create("c3", "record_a", forgedSource)).getString("code"))
+        val badZone = draft(1).put("observed_at", JSONObject().put("instant", now.toString()).put("zone", "Europe/Kiev"))
+        assertEquals("invalid_command", report(create("c_bad_zone", "record_a", badZone)).getString("code"))
         val malformed = draft(1).put("value", JSONObject().put("counter", "1"))
         assertEquals("invalid_command", report(create("c4", "record_a", malformed)).getString("code"))
         val links = draft(1).put("links", JSONArray().put(JSONObject().put("context", "finance").put("id", "anything")))

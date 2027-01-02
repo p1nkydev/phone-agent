@@ -1,5 +1,7 @@
 package dev.phoneagent.lab
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,8 +20,15 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private tailrec fun Context.findBridgeActivity(): BridgeActivity? = when (this) {
+    is BridgeActivity -> this
+    is ContextWrapper -> if (baseContext === this) null else baseContext.findBridgeActivity()
+    else -> null
+}
 
 private fun fixture(counter: Int) = RecordDraft(
     DiagnosticFixtureValue(counter), RecordTime(Instant.EPOCH, ZoneId.of("UTC")),
@@ -29,7 +38,7 @@ private fun fixture(counter: Int) = RecordDraft(
 /** Explicitly opened by a local owner from diagnostics; never creates or edits real data. */
 @Composable
 internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boolean = false) {
-    val activity = LocalContext.current as? BridgeActivity
+    val activity = LocalContext.current.findBridgeActivity()
     val context = LocalContext.current.applicationContext
     val receiverActive by RecordBridgeReceiver.active.collectAsState()
     val receiverStatus by RecordBridgeReceiver.status.collectAsState()
@@ -38,6 +47,7 @@ internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boole
     var busy by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf("") }
     var confirmErase by remember { mutableStateOf(false) }
+    var eraseAllowed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     suspend fun run(action: (RecordRepository<DiagnosticFixtureValue>) -> MutationResult?) {
@@ -64,6 +74,12 @@ internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boole
     }
 
     LaunchedEffect(Unit) { run { null } }
+    LaunchedEffect(receiverActive) {
+        while (true) {
+            eraseAllowed = withContext(Dispatchers.IO) { RecordBridgeEraseGuard.mayErase(context) }
+            delay(5_000)
+        }
+    }
 
     Column(
         // The unified app shell supplies scrolling, padding and Back in embedded mode.
@@ -89,7 +105,7 @@ internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boole
                         .setAction(RecordBridgeReceiver.START)) }
                         .onFailure { status = "Не вдалося запустити тестовий Bridge." }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Дозволити тестовий Bridge") }
+            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Дозволити тестовий Bridge") }
         } else {
             OutlinedButton(onClick = {
                 context.stopService(Intent(context, RecordBridgeReceiver::class.java))
@@ -133,7 +149,8 @@ internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boole
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Прочитати зі сховища") }
         Text("Після створення або оновлення закрийте застосунок і відкрийте цю діагностику знову. Число та ревізія мають зберегтися.")
-        TextButton(onClick = { confirmErase = true }, enabled = !busy && !receiverActive) { Text("Очистити лише тестове сховище") }
+        TextButton(onClick = { confirmErase = true }, enabled = !busy && !receiverActive && eraseAllowed) { Text("Очистити лише тестове сховище") }
+        if (!eraseAllowed) Text("Повне очищення недоступне під час Bridge і до 6 хв після останньої перевірки. Окремий запис можна видалити.")
     }
     if (confirmErase) {
         AlertDialog(
@@ -143,7 +160,12 @@ internal fun PersonalStorageDiagnosticScreen(onBack: () -> Unit, embedded: Boole
             confirmButton = {
                 TextButton(onClick = {
                     confirmErase = false
-                    if (!RecordBridgeReceiver.active.value) scope.launch { run { if (!RecordBridgeReceiver.active.value) it.erase(); null } }
+                    scope.launch {
+                        run { repository ->
+                            if (RecordBridgeEraseGuard.eraseIfSafe(context) { repository.erase() }) null
+                            else MutationResult.InvalidPayload
+                        }
+                    }
                 }) { Text("Очистити тест") }
             },
             dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Скасувати") } },
