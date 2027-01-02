@@ -15,4 +15,5 @@ kotlin { jvmToolchain(17) }
 dependencies {
     api(project(":domain"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
