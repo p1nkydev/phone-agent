@@ -5,7 +5,8 @@ internal enum class AgentPage(val title: String) {
     TODAY("Сьогодні"), PERSONAL("Я"), HOUSE("Дім"), AUTO("Авто"), FINANCE("Фінанси"),
     CALLS("Дзвінки"), SETTINGS("Налаштування"), CONNECT("Підключення"),
     FLOOR_SETTINGS("Тепла підлога"), VACUUM_SETTINGS("Roborock"), LIGHT_SETTINGS("Smart Life"),
-    PHONE("Доступ до телефону"), ASSISTANT("Асистент"), DIAGNOSTICS("Діагностика"), HISTORY("Історія")
+    PHONE("Доступ до телефону"), ASSISTANT("Асистент"), DIAGNOSTICS("Діагностика"),
+    STORAGE_DIAGNOSTIC("Перевірка локальних даних"), HISTORY("Історія")
 }
 
 /**

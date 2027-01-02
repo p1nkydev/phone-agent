@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -36,6 +37,24 @@ class AgentNavigationUiTest {
         }
         compose.onNodeWithText("Дзвінки").assertDoesNotExist()
         compose.onNodeWithText("Налаштування").assertDoesNotExist()
+    }
+
+    @Test fun bottomInsetAddsNavigationSpaceWithoutHidingDestinations() {
+        val bottom = mutableIntStateOf(0)
+        compose.setContent {
+            MaterialTheme {
+                AgentNavigationBar(AgentPage.TODAY, {},
+                    modifier = Modifier.testTag("test-bar"),
+                    windowInsets = WindowInsets(0, 0, 0, bottom.intValue))
+            }
+        }
+        val before = compose.onNodeWithTag("test-bar").fetchSemanticsNode().boundsInRoot.height
+        compose.runOnIdle { bottom.intValue = 24 }
+        val after = compose.onNodeWithTag("test-bar").fetchSemanticsNode().boundsInRoot.height
+        assertEquals(24f, after - before, 1f)
+        AgentNavigation.topLevelPages.forEach {
+            compose.onNodeWithTag("nav-" + it.name.lowercase()).assertIsDisplayed()
+        }
     }
 
     @Test fun moreMenuExposesExistingCallsAndSettings() {

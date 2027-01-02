@@ -1,6 +1,6 @@
 # Navigation and section foundations
 
-Issue #32 — roadmap #29. Version 0.21.0 (47).
+Issue #32 — roadmap #29. Version 0.21.0 (47). Includes the explicit #31 diagnostic entry after its independent merge.
 
 ## Section ownership
 
@@ -50,7 +50,7 @@ connected. Future work will populate these routes.
 - Pure JVM `AgentNavigationTest` checks root ordering, preference/intent migration,
   nested back, cross-domain details, stack persistence, and invalid destinations.
 - Android Compose `AgentNavigationUiTest` covers compact bottom-bar selection,
-  accessible More actions and state card transitions. It uses no real device commands.
+  accessible More actions, synthetic bottom inset and state card transitions. It uses no real device commands.
   Run `./gradlew :app:assembleDebugAndroidTest` to compile and
   `./gradlew :app:connectedDebugAndroidTest` on an available emulator/test device.
 - Android Studio previews `TodayNavigationPreview` and `FinanceNavigationPreview`
@@ -68,3 +68,25 @@ Owner UAT (install the signed main APK over the current installation):
    and gesture/three-button navigation, rotation/restart and old data preservation.
 5. If a robot notification already exists, open it and confirm cleaning pager is shown;
    no physical cleaning command should be issued merely by navigation.
+
+## Separate #31 owner acceptance: encrypted persistence fixture
+
+From any root, open More → Settings → Diagnostics → **Перевірка локальних даних**.
+The diagnostic route reads only the isolated synthetic fixture store; no test record
+is created until you explicitly press Create. It uses the app shell's scrolling
+and Back (no nested scroll container). Use the following checklist, separate from
+#32 navigation acceptance:
+
+1. Before using the fixture, install over the existing signed app without clearing
+   data and confirm old settings, local call/cleaning histories and utility records
+   still exist. Do not place calls or control household devices for this test.
+2. Open the diagnostic route. If no fixture exists, create the synthetic test
+   record, observe number 1 and its revision. If a prior fixture exists, reset
+   *only the isolated test* through its confirmation before testing.
+3. Increase the number, press Read, and verify number/revision reflect the update.
+4. Close/restart the app (do not clear data), return through Settings/Diagnostics
+   and verify the same number and revision persist.
+5. Delete the synthetic test record, verify it disappears; optionally explicitly
+   reset only the test storage. Back returns to Diagnostics. Production data must be
+   unaffected throughout. This manual test covers real Android Keystore/restart and
+   upgrade behavior; automated JVM crypto tests do not prove those device behaviors.

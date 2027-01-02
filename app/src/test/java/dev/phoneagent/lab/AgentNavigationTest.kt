@@ -39,6 +39,16 @@ class AgentNavigationTest {
         assertFalse(AgentNavigation.canGoBack(stack))
     }
 
+    @Test fun storageDiagnosticIsExplicitNestedRouteAndBackReturnsToDiagnostics() {
+        val diagnostics = AgentRoute(AgentPage.DIAGNOSTICS)
+        val storage = AgentRoute(AgentPage.STORAGE_DIAGNOSTIC)
+        val opened = listOf(settings, diagnostics, storage).fold(listOf(today), AgentNavigation::navigate)
+        assertFalse(opened.last().isTopLevel)
+        assertEquals(storage, opened.last())
+        assertEquals(diagnostics, AgentNavigation.back(opened).last())
+        assertEquals(settings, AgentNavigation.back(AgentNavigation.back(opened)).last())
+    }
+
     @Test fun callsAndHistoryReturnToOrigin() {
         var stack = listOf(AgentRoute(AgentPage.PERSONAL))
         stack = AgentNavigation.navigate(stack, calls)
