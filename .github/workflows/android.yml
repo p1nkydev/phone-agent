@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Inspect the commit messages in the PR as well as its title/body.
+          fetch-depth: 0
+      - name: Check roadmap issue references
+        shell: bash
+        run: |
+          python3 scripts/check-roadmap-references.py --self-test
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            python3 scripts/check-roadmap-references.py "$GITHUB_EVENT_PATH"
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -52,7 +63,7 @@ jobs:
           keytool -genkeypair -storetype PKCS12 -keystore "$keystore" -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Disposable CI test key"
           echo "PHONE_AGENT_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
       - name: Test and assemble
-        run: ./gradlew --no-daemon :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon :domain:test :data:testDebugUnitTest :telephony:testDebugUnitTest :voice:testDebugUnitTest :shell-runtime:testDebugUnitTest :diagnostics:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Verify APK signing certificate
         shell: bash
         run: |
@@ -62,13 +73,48 @@ jobs:
           actual="$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           [[ -n "$actual" && "$actual" == "$expected" ]] || { echo "::error::APK signing certificate mismatch"; exit 1; }
           echo "Signing certificate SHA-256: $actual"
-      - uses: actions/upload-artifact@v4
+      - name: Record APK identity and test evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          package_line="$("$aapt" dump badging "$apk" | sed -n '/^package: /p')"
+          application_id="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          version_code="$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          [[ "$application_id" == "dev.phoneagent.lab" && "$version_code" =~ ^[0-9]+$ && -n "$version_name" ]] || {
+            echo "::error::Unexpected APK identity or missing version metadata"
+            exit 1
+          }
+          apk_sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+          cert_sha="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          {
+            echo '## Android build evidence'
+            printf -- '- Commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- Package: `%s`\n' "$application_id"
+            printf -- '- Version: `%s` (code `%s`)\n' "$version_name" "$version_code"
+            printf -- '- APK SHA-256: `%s`\n' "$apk_sha"
+            printf -- '- Signing certificate SHA-256: `%s`\n' "$cert_sha"
+            echo '- Unit tests: all seven module tasks passed.'
+            echo '- App debug APK and Android instrumentation test APK: assembled; instrumentation tests were not executed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish installable main APK
+        id: signed-apk
+        uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           name: phone-agent-lab-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Record signed APK download
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          ARTIFACT_URL: ${{ steps.signed-apk.outputs.artifact-url }}
+        run: |
+          printf -- '- Main signed APK: [download artifact](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo '- Owner UAT: pending (physical device not tested by CI).' >> "$GITHUB_STEP_SUMMARY"
       - name: Remove signing material
         if: always()
         shell: bash
