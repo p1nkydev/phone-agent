@@ -35,5 +35,6 @@ class PhoneAgentApplication : Application() {
             })
         }
         ShellRuntime.initialize(this)
+        PersonalScheduler.ensureRecovery(this)
     }
 }
