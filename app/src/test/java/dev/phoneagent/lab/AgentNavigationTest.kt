@@ -9,11 +9,15 @@ class AgentNavigationTest {
     private val settings = AgentRoute(AgentPage.SETTINGS)
     private val calls = AgentRoute(AgentPage.CALLS)
 
-    @Test fun fiveTopLevelTabsExcludeCallsAndSettings() {
-        assertEquals(listOf(AgentPage.TODAY, AgentPage.PERSONAL, AgentPage.HOUSE,
-            AgentPage.AUTO, AgentPage.FINANCE), AgentNavigation.topLevelPages)
-        assertFalse(calls.isTopLevel)
+    @Test fun fiveTopLevelTabsExposeCallsAndCombineAssets() {
+        assertEquals(listOf(AgentPage.TODAY, AgentPage.PERSONAL, AgentPage.ASSETS,
+            AgentPage.FINANCE, AgentPage.CALLS), AgentNavigation.topLevelPages)
+        assertTrue(calls.isTopLevel)
         assertFalse(settings.isTopLevel)
+        assertEquals(AgentPage.ASSETS, house.rootTab)
+        assertEquals(AgentPage.ASSETS, AgentRoute(AgentPage.AUTO).rootTab)
+        assertEquals("Майно", house.title)
+        assertEquals("Майно", AgentRoute(AgentPage.AUTO).title)
     }
 
     @Test fun newInstallAndLegacyPreferenceAndHomeIntent() {
@@ -22,7 +26,14 @@ class AgentNavigationTest {
         val finance = AgentRoute(AgentPage.FINANCE)
         assertEquals(listOf(finance), AgentNavigation.initial("FINANCE", true, false))
         assertEquals(listOf(house), AgentNavigation.initial("FINANCE", false, true))
-        assertEquals(listOf(today), AgentNavigation.initial("CALLS", false, false))
+        assertEquals(listOf(calls), AgentNavigation.initial("CALLS", false, false))
+        assertEquals(listOf(house), AgentNavigation.initial("HOUSE", false, false))
+        assertEquals(listOf(AgentRoute(AgentPage.AUTO)), AgentNavigation.initial("AUTO", false, false))
+        assertEquals(listOf(house), AgentNavigation.initial("ASSETS", false, false))
+        assertEquals(AgentPage.AUTO, AgentNavigation.assetRoot("AUTO"))
+        assertEquals(AgentPage.HOUSE, AgentNavigation.assetRoot("obsolete"))
+        assertEquals(0, AgentNavigation.housePagerInitial(3)) // old Utilities pager index
+        assertEquals(2, AgentNavigation.housePagerInitial(2))
         assertEquals(listOf(today), AgentNavigation.initial("removed-page", false, false))
     }
 
@@ -58,12 +69,37 @@ class AgentNavigationTest {
         assertEquals(diagnostics, AgentNavigation.back(opened).last())
     }
 
-    @Test fun callsAndHistoryReturnToOrigin() {
+    @Test fun callsBecomesRootAndHistoryReturnsToCalls() {
         var stack = listOf(AgentRoute(AgentPage.PERSONAL))
         stack = AgentNavigation.navigate(stack, calls)
+        assertEquals(listOf(calls), stack)
         stack = AgentNavigation.navigate(stack, AgentRoute(AgentPage.HISTORY))
         assertEquals(calls, AgentNavigation.back(stack).last())
-        assertEquals(AgentPage.PERSONAL, AgentNavigation.back(AgentNavigation.back(stack)).last().page)
+        assertEquals(today, AgentNavigation.back(AgentNavigation.back(stack)).last())
+    }
+
+    @Test fun assetSegmentRootsStayAddressableAndDetailsReturnToCorrectSegment() {
+        val auto = AgentRoute(AgentPage.AUTO)
+        val visualTab = AgentRoute(AgentPage.ASSETS)
+        assertEquals(listOf(house), AgentNavigation.navigate(listOf(today), visualTab))
+        assertEquals(listOf(auto), AgentNavigation.navigate(listOf(house), auto))
+        assertEquals(listOf(auto), AgentNavigation.navigate(listOf(auto), visualTab))
+        val detail = AgentRoute(AgentPage.AUTO, "vehicle/service", "Сервіс")
+        assertFalse(detail.isTopLevel)
+        assertEquals(listOf(auto), AgentNavigation.back(AgentNavigation.navigate(listOf(auto), detail)))
+        val homeDetail = AgentRoute(AgentPage.HOUSE, "presence", "Режими")
+        assertEquals(listOf(house), AgentNavigation.back(AgentNavigation.navigate(listOf(house), homeDetail)))
+    }
+
+    @Test fun utilitiesIsFinanceDetailAndBackReturnsToFinance() {
+        val finance = AgentRoute(AgentPage.FINANCE)
+        val utilities = AgentRoute(AgentPage.FINANCE, UTILITY_DETAIL, "Комуналка")
+        assertTrue(utilities.isUtilityRoute())
+        assertFalse(house.isUtilityRoute())
+        assertFalse(utilities.isTopLevel)
+        assertEquals(listOf(finance), AgentNavigation.back(AgentNavigation.navigate(listOf(finance), utilities)))
+        val opened = AgentNavigation.navigate(listOf(finance), utilities)
+        assertEquals(opened, AgentNavigation.restore(AgentNavigation.save(opened)))
     }
 
     @Test fun crossDomainDetailAndTopLevelSwitch() {
@@ -96,7 +132,9 @@ class AgentNavigationTest {
         val stack = AgentNavigation.navigate(listOf(house), route)
         assertEquals(stack, AgentNavigation.restore(AgentNavigation.save(stack)))
         assertEquals(listOf(today), AgentNavigation.restore(listOf("obsolete", "", "")))
-        assertEquals(listOf(today), AgentNavigation.restore(listOf("CALLS", "", "")))
+        assertEquals(listOf(calls), AgentNavigation.restore(listOf("CALLS", "", "")))
+        assertEquals(listOf(calls, AgentRoute(AgentPage.HISTORY)),
+            AgentNavigation.restore(AgentNavigation.save(listOf(today, calls, AgentRoute(AgentPage.HISTORY)))))
         assertEquals(listOf(today), AgentNavigation.restore(listOf("TODAY", "invalid")))
         assertEquals(listOf(today), AgentNavigation.restore(AgentNavigation.save(listOf(today, house))))
     }

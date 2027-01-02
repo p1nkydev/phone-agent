@@ -35,7 +35,7 @@ class AgentNavigationUiTest {
             node.assertIsSelected()
             compose.onNodeWithText(page.title).assertIsDisplayed()
         }
-        compose.onNodeWithText("Дзвінки").assertDoesNotExist()
+        compose.onNodeWithText("Дзвінки").assertIsDisplayed()
         compose.onNodeWithText("Налаштування").assertDoesNotExist()
     }
 
@@ -57,14 +57,43 @@ class AgentNavigationUiTest {
         }
     }
 
-    @Test fun moreMenuExposesExistingCallsAndSettings() {
+    @Test fun settingsGearIsAlwaysDirectAndAccessible() {
         val selected = mutableListOf<AgentPage>()
-        compose.setContent { MaterialTheme { AgentMoreMenu({ selected.add(it) }) } }
-        compose.onNodeWithContentDescription("Ще").assertHasClickAction().performClick()
-        compose.onNodeWithTag("nav-calls").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Ще").performClick()
-        compose.onNodeWithTag("nav-settings").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(listOf(AgentPage.CALLS, AgentPage.SETTINGS), selected) }
+        compose.setContent { MaterialTheme { AgentSettingsAction({ selected.add(it) }) } }
+        compose.onNodeWithContentDescription("Налаштування застосунку").assertIsDisplayed().assertHasClickAction().performClick()
+        compose.onNodeWithContentDescription("Ще").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(AgentPage.SETTINGS), selected) }
+    }
+
+    @Test fun assetsSelectorExposesBothSegmentsAndKeepsSelection() {
+        compose.setContent {
+            MaterialTheme {
+                var active by remember { mutableStateOf(AgentPage.HOUSE) }
+                Column(Modifier.width(320.dp)) { AssetsSelector(active, { active = it }) }
+            }
+        }
+        compose.onNodeWithTag("assets-house").assertIsSelected()
+        compose.onNodeWithTag("assets-auto").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("assets-auto").assertIsSelected()
+        compose.onNodeWithTag("assets-house").performClick()
+        compose.onNodeWithTag("assets-house").assertIsSelected()
+    }
+
+    @Test fun financeRootExposesUtilitiesAndDispatchesTheExistingUtilityContent() {
+        val target = mutableStateOf<AgentRoute?>(null)
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    FinanceSection(target.value?.detailKey, { target.value = it }) {
+                        androidx.compose.material3.Text("Синтетичний тестовий вміст рахунків")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Комуналка").assertIsDisplayed()
+        compose.onNodeWithTag("finance-utilities").performClick()
+        compose.onNodeWithText("Синтетичний тестовий вміст рахунків").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(AgentRoute(AgentPage.FINANCE, UTILITY_DETAIL, "Комуналка"), target.value) }
     }
 
     @Test fun loadingEmptyUnavailableOfflineAndErrorAreDistinctAndRetryIsExplicit() {

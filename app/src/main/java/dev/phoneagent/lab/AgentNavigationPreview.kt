@@ -30,7 +30,7 @@ private fun TodayNavigationPreview() {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(AgentPage.TODAY.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-                AgentMoreMenu({})
+                AgentSettingsAction({})
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -49,6 +49,25 @@ private fun FinanceNavigationPreview() {
             Text(AgentPage.FINANCE.title, Modifier.padding(20.dp), style = MaterialTheme.typography.headlineLarge)
             Column(Modifier.weight(1f).padding(horizontal = 20.dp)) { FinanceSection(null, {}) }
             AgentNavigationBar(AgentPage.FINANCE, {}, windowInsets = WindowInsets(0, 0, 0, 0))
+        }
+    }
+}
+
+@Preview(name = "320dp · Assets", widthDp = 320, heightDp = 640, showBackground = true)
+@Composable
+private fun AssetsNavigationPreview() {
+    MaterialTheme(colorScheme = AgentLight) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(AgentPage.ASSETS.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+                AgentSettingsAction({})
+            }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                AssetsSelector(AgentPage.AUTO, {})
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 20.dp)) { AutoSection(null, {}) }
+            AgentNavigationBar(AgentPage.ASSETS, {}, windowInsets = WindowInsets(0, 0, 0, 0))
         }
     }
 }
